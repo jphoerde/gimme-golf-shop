@@ -2,6 +2,25 @@
 -- Executar no SQL Editor do Supabase ou via supabase db push
 
 -- ============================================================
+-- PERFIL: campos adicionais (precisa vir antes das políticas que
+-- referenciam profiles.role)
+-- ============================================================
+alter table public.profiles
+  add column if not exists role text not null default 'user',
+  add column if not exists status text not null default 'ativo',
+  add column if not exists suspended_at timestamptz,
+  add column if not exists suspended_reason text,
+  add column if not exists suspended_by uuid,
+  add column if not exists verified_at timestamptz,
+  add column if not exists verified_by uuid,
+  add column if not exists last_seen_at timestamptz,
+  add column if not exists email_confirmed boolean default false,
+  add column if not exists phone text,
+  add column if not exists avg_rating numeric default 0,
+  add column if not exists rating_count int default 0,
+  add column if not exists sales_count int default 0;
+
+-- ============================================================
 -- SETTINGS — parâmetros globais editáveis pelo admin
 -- ============================================================
 create table if not exists public.settings (
@@ -344,21 +363,7 @@ alter table public.products
   add column if not exists pkg_width_cm int,
   add column if not exists pkg_height_cm int;
 
--- ============================================================
--- PERFIL: campos adicionais
--- ============================================================
-alter table public.profiles
-  add column if not exists suspended_at timestamptz,
-  add column if not exists suspended_reason text,
-  add column if not exists suspended_by uuid references public.profiles(id),
-  add column if not exists verified_at timestamptz,
-  add column if not exists verified_by uuid references public.profiles(id),
-  add column if not exists last_seen_at timestamptz,
-  add column if not exists email_confirmed boolean default false,
-  add column if not exists phone text,
-  add column if not exists avg_rating numeric default 0,
-  add column if not exists rating_count int default 0,
-  add column if not exists sales_count int default 0;
+-- (campos de profiles adicionados no topo da migração)
 
 -- Trigger: atualizar avg_rating e rating_count após nova avaliação
 create or replace function update_seller_rating()
