@@ -1875,6 +1875,7 @@ function dispatch(seg, params){
     case 'vendedor': return dispatchVendedor(seg, params);
     case 'fitting': return viewFitting(params);
     case 'admin': return dispatchAdmin(seg, params);
+    case 'dev': return dispatchDev(seg, params);
     default: return viewNotFound();
   }
 }
@@ -2045,7 +2046,7 @@ function openAccountMenu(user){
       <li><a href="#/vendedor" class="dash-link" data-close-modal>${icon('grid')}Portal do vendedor</a></li>
       <li><a href="#/compras" class="dash-link" data-close-modal>${icon('box')}Minhas compras</a></li>
       <li><a href="#/favoritos" class="dash-link" data-close-modal>${icon('heart')}Favoritos</a></li>
-      ${user.role==='admin' ? `<li><a href="#/admin" class="dash-link" data-close-modal>${icon('shield')}Painel admin</a></li>` : ''}
+      ${user.role==='admin' ? `<li><a href="#/admin" class="dash-link" data-close-modal>${icon('shield')}Painel admin</a></li><li><a href="#/dev" class="dash-link" data-close-modal>${icon('grid')}Dev panel</a></li>` : ''}
       <li><button class="dash-link" style="width:100%;text-align:left;border:none;background:none;cursor:pointer" data-action="logout">${icon('logout')}Sair</button></li>
     </ul>
   `);
@@ -4648,7 +4649,30 @@ const CHANGE_ACTIONS = {
     const slot = el.closest('.photo-slot');
     if(slot) slot.innerHTML = `<span class="hint" style="font-size:10px">Enviando foto…</span>`;
     try{
-      const dataUrl = await readAndResizeImage(file, 640);
+      // Redimensionar antes de enviar (max 1600px, qualidade 0.85)
+      const dataUrl = await readAndResizeImage(file, 1600);
+
+      // Tentar enviar ao Supabase Storage se usuário real estiver logado
+      if(isRealUser(STORE.currentUserId)){
+        const { data:{ session } } = await sb.auth.getSession();
+        if(session){
+          // Converter dataUrl para blob
+          const res = await fetch(dataUrl);
+          const blob = await res.blob();
+          const ext = file.name.split('.').pop() || 'jpg';
+          const path = `${STORE.currentUserId}/${Date.now()}-${slugify(label)}.${ext}`;
+          const { data: uploaded, error: upErr } = await sb.storage
+            .from('product-photos').upload(path, blob, { contentType: blob.type, upsert: true });
+          if(!upErr && uploaded){
+            const { data: { publicUrl } } = sb.storage.from('product-photos').getPublicUrl(path);
+            if(!WIZARD_DATA.photoUploads) WIZARD_DATA.photoUploads = {};
+            WIZARD_DATA.photoUploads[label] = publicUrl;
+            render();
+            return;
+          }
+        }
+      }
+      // Fallback: data URL local (usuários demo ou falha no upload)
       if(!WIZARD_DATA.photoUploads) WIZARD_DATA.photoUploads = {};
       WIZARD_DATA.photoUploads[label] = dataUrl;
     }catch(err){ toast('Não foi possível carregar essa foto. Tente novamente.'); }
@@ -4856,6 +4880,169 @@ const BallCursor = (function(){
 
 
 window.addEventListener('hashchange', render);
+
+/* ============================================================
+   DEV PANEL — só acessível para admin, desligado quando não-fake
+   Rota: #/dev, #/dev/emails, #/dev/payments, #/dev/tracking
+   ============================================================ */
+const IS_DEV = typeof Deno === 'undefined'; // sempre true no browser; indica que é frontend
+
+function devShell(active, title, inner){
+  if(!isAdmin()) return section(`<div class="wrap section">${emptyState('shield','Área restrita','Painel de desenvolvimento só para admins.')}</div>`);
+  const tabs = [
+    {key:'geral',    href:'#/dev',          label:'Visão geral'},
+    {key:'payments', href:'#/dev/payments',  label:'Pagamentos'},
+    {key:'tracking', href:'#/dev/tracking',  label:'Rastreio'},
+    {key:'emails',   href:'#/dev/emails',    label:'E-mails'},
+  ];
+  return section(`
+    <div class="wrap page-head">
+      <div class="eyebrow" style="margin-bottom:8px;color:var(--color-accent-strong)">🛠 Painel de desenvolvimento</div>
+      <h1>${title}</h1>
+      <p class="adm-lede">Este painel só existe quando os provedores estão em modo <code>fake</code>. Em produção, não aparece.</p>
+    </div>
+    <div class="wrap section-tight">
+      <div class="chip-row" style="margin-bottom:24px">
+        ${tabs.map(t=>`<a class="chip ${t.key===active?'active':''}" href="${t.href}">${t.label}</a>`).join('')}
+      </div>
+      ${inner}
+    </div>
+  `);
+}
+
+async function devCallAction(action, payload={}){
+  try {
+    const { data:{ session } } = await sb.auth.getSession();
+    if(!session) { toast('Faça login como admin.'); return null; }
+    const r = await sb.functions.invoke('dev-actions', { body: { action, payload } });
+    if(r.error) throw r.error;
+    return r.data;
+  } catch(e){ toast('Erro: '+String(e.message||e)); return null; }
+}
+
+function viewDevOverview(){
+  return devShell('geral','Dev — Visão geral',`
+    <div class="stat-row adm-kpis">
+      <div class="stat-tile"><div class="n">fake</div><div class="l">PAYMENTS_PROVIDER</div></div>
+      <div class="stat-tile"><div class="n">fake</div><div class="l">SHIPPING_PROVIDER</div></div>
+      <div class="stat-tile"><div class="n">fake</div><div class="l">EMAIL_PROVIDER</div></div>
+    </div>
+    <div class="card card-pad" style="margin-top:20px">
+      <div class="adm-card-head"><h3>Acesso rápido</h3></div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <a class="btn btn-outline btn-sm" href="#/dev/payments">Ver pagamentos pendentes</a>
+        <a class="btn btn-outline btn-sm" href="#/dev/emails">Ver e-mails enviados</a>
+        <a class="btn btn-outline btn-sm" href="#/dev/tracking">Avançar rastreio</a>
+        <button class="btn btn-primary btn-sm" data-action="dev-run-email-processor">Processar fila de e-mails agora</button>
+      </div>
+    </div>
+    <div class="card card-pad" style="margin-top:14px">
+      <div class="adm-card-head"><h3>Documentação</h3></div>
+      <ul style="font-size:13.5px;line-height:2">
+        <li><a href="https://github.com/jphoerde/gimme-golf-shop/blob/main/docs/integracoes.md">docs/integracoes.md</a> — status de cada integração</li>
+        <li><a href="https://github.com/jphoerde/gimme-golf-shop/blob/main/docs/roteiro-go-live.md">docs/roteiro-go-live.md</a> — como trocar fake → real</li>
+        <li><a href="https://github.com/jphoerde/gimme-golf-shop/blob/main/docs/setup-contas.md">docs/setup-contas.md</a> — guia de contas para abrir</li>
+      </ul>
+    </div>
+  `);
+}
+
+let devPayments = [], devEmails = [], devOrders = [];
+
+async function viewDevPayments(){
+  const data = await devCallAction('list.pending_payments');
+  devPayments = data?.items ?? [];
+  return devShell('payments','Dev — Pagamentos pendentes', devPayments.length
+    ? admTable(
+        [{label:'Intent ID'},{label:'Produto'},{label:'Valor',num:1},{label:'Status'},{label:'Expira'},{label:'Ações'}],
+        devPayments.map(p=>`<tr>
+          <td class="mono">${p.id.slice(0,8)}</td>
+          <td>${p.product_id}</td>
+          <td class="num mono">${money((p.amount_cents+p.freight_cents)/100)}</td>
+          <td><span class="pill pill-paused">${p.status}</span></td>
+          <td class="nowrap">${p.expires_at ? new Date(p.expires_at).toLocaleString('pt-BR',{hour:'2-digit',minute:'2-digit'}) : '—'}</td>
+          <td class="adm-actions">
+            <button class="btn btn-ghost btn-xs" data-action="dev-payment-confirm" data-id="${p.id}">Confirmar</button>
+            <button class="btn btn-ghost btn-xs adm-danger" data-action="dev-payment-fail" data-id="${p.id}">Recusar</button>
+            <button class="btn btn-ghost btn-xs adm-danger" data-action="dev-payment-expire" data-id="${p.id}">Expirar</button>
+          </td>
+        </tr>`)
+      )
+    : '<p class="adm-nothing">Nenhum pagamento pendente. Faça um checkout para criar um.</p>'
+  );
+}
+
+async function viewDevEmails(){
+  const data = await devCallAction('list.email_jobs');
+  devEmails = data?.items ?? [];
+  return devShell('emails','Dev — E-mails', devEmails.length
+    ? admTable(
+        [{label:'Tipo'},{label:'Para'},{label:'Assunto'},{label:'Status'},{label:'Enviado'}],
+        devEmails.map(e=>`<tr>
+          <td class="mono" style="font-size:11px">${e.type}</td>
+          <td>${e.recipient_email}</td>
+          <td>${escapeHtml(e.subject)}</td>
+          <td><span class="pill ${e.status==='sent'?'pill-active':e.status==='failed'?'pill-cancelled':'pill-paused'}">${e.status}</span></td>
+          <td class="nowrap">${e.sent_at ? fmtDate(e.sent_at) : '—'}</td>
+        </tr>`)
+      )
+    : '<p class="adm-nothing">Nenhum e-mail enviado ainda. Confirme um pagamento para disparar.</p>'
+  );
+}
+
+async function viewDevTracking(){
+  const data = await devCallAction('list.pending_orders');
+  devOrders = (data?.items ?? []).filter(o=>(o.data?.orderStatus ?? '') !== 'concluido');
+  const statusOptions = ['ENVIADO','EM_TRANSITO','SAIU_PARA_ENTREGA','ENTREGUE','PROBLEMA_NA_ENTREGA'];
+  return devShell('tracking','Dev — Rastreio', devOrders.length
+    ? `<div style="display:flex;flex-direction:column;gap:14px">
+        ${devOrders.map(o=>`<div class="card card-pad">
+          <div class="adm-card-head"><h3>${o.id}</h3><span>${o.data?.orderStatus ?? '—'}</span></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${statusOptions.map(s=>`<button class="btn btn-ghost btn-xs" data-action="dev-tracking-advance" data-order-id="${o.id}" data-status="${s}">${s.replace(/_/g,' ')}</button>`).join('')}
+          </div>
+        </div>`).join('')}
+      </div>`
+    : '<p class="adm-nothing">Nenhum pedido com rastreio ativo.</p>'
+  );
+}
+
+function dispatchDev(seg, params){
+  if(!isAdmin()) return section(`<div class="wrap section">${emptyState('shield','Área restrita','')}</div>`);
+  if(seg.length===1) return viewDevOverview();
+  switch(seg[1]){
+    case 'payments': return viewDevPayments();
+    case 'emails':   return viewDevEmails();
+    case 'tracking': return viewDevTracking();
+    default: return viewDevOverview();
+  }
+}
+
+Object.assign(ACTIONS, {
+  async 'dev-payment-confirm'(el){
+    const r = await devCallAction('payment.confirm', { intentId: el.dataset.id });
+    if(r?.ok){ toast('Pagamento confirmado! Pedido: '+r.orderId); go('#/dev/payments'); }
+  },
+  async 'dev-payment-fail'(el){
+    const r = await devCallAction('payment.fail', { intentId: el.dataset.id, reason: 'failed' });
+    if(r?.ok){ toast('Pagamento recusado.'); go('#/dev/payments'); }
+  },
+  async 'dev-payment-expire'(el){
+    const r = await devCallAction('payment.fail', { intentId: el.dataset.id, reason: 'expired' });
+    if(r?.ok){ toast('Pagamento expirado.'); go('#/dev/payments'); }
+  },
+  async 'dev-tracking-advance'(el){
+    const r = await devCallAction('tracking.advance', { orderId: el.dataset.orderId, status: el.dataset.status });
+    if(r?.ok){ toast('Evento de rastreio gravado.'); go('#/dev/tracking'); }
+  },
+  async 'dev-run-email-processor'(){
+    const r = await devCallAction('run.email_processor');
+    toast(r?.ok ? 'Fila processada.' : 'Erro ao processar fila.');
+  },
+});
+
+// Link "Dev" no menu admin só se for admin
+// (já adicionado no topbar para role=admin — adicionar aqui o item na nav admin)
 
 /* ============================================================
    ADMIN PANEL
