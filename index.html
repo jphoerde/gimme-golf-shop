@@ -2,10 +2,14 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0A130F" media="(prefers-color-scheme: dark)">
 <title>Gimme Golf Shop</title>
 <meta name="description" content="Marketplace de equipamento de golfe usado, com ficha técnica completa, fitting online e pagamento protegido.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="favicon.svg">
+<link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=Instrument+Sans:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
@@ -955,6 +959,197 @@ html.ballcursor select{cursor:default !important}
   .adm-hrow{grid-template-columns:104px 1fr 30px}
   .adm-events li{grid-template-columns:1fr;gap:2px}
 }
+
+/* ============================================================
+   MOBILE — fundações responsivas
+   Breakpoints consolidados: 480 | 640 | 900 | 1200 px
+   ============================================================ */
+
+/* ---- 1. Altura de tela: dvh evita o problema da barra do browser ---- */
+.app-shell{min-height:100svh;min-height:100dvh}
+
+/* ---- 2. Wrap horizontal: reduzir padding e evitar overflow ---- */
+@media (max-width:480px){
+  .wrap{padding:0 16px}
+}
+
+/* ---- 3. Hover: só ativa em dispositivos com ponteiro fino (mouse) ---- */
+@media (hover:none),(pointer:coarse){
+  .btn:hover{transform:none}
+  .chip:hover{transform:none;border-color:var(--color-border-strong)}
+  .pcard:hover .pcard-media>.plate img{transform:var(--pl-tf,none)}
+  .pcard:hover .pcard-media>.plate.flip img{transform:scaleX(-1)}
+  .pcard:hover .pcard-media>.plate.alt{opacity:0}
+  .pcard:hover .pcard-cta{opacity:0;transform:translateY(4px)}
+  .radio-card:hover{transform:none;border-color:var(--color-border-strong)}
+  .radio-card:hover .pick-img img{transform:none}
+  .gallery-thumb:hover{transform:none}
+  .icon-btn:hover{background:transparent;transform:none}
+  .dash-link:hover{background:none;color:var(--color-ink-muted);padding-left:15px}
+  .sell-band:hover .sb-tagprice{transform:rotate(-3deg);translate:none}
+  .mega-col a.btn:hover{transform:none}
+  .type-tile:hover{transform:none}
+  .row-card:hover{background:none}
+  .adm-col:hover .adm-bar{background:var(--color-primary)}
+  .adm-col:hover .adm-tip{opacity:0;visibility:hidden}
+  .promo-fitting-card:hover{transform:none;background:var(--plate-lilac)}
+}
+
+/* ---- 4. Alvos de toque: mínimo 44×44 px ---- */
+/* icon-btn: 40 → 44 */
+.icon-btn{width:44px;height:44px}
+/* chips */
+.chip,a.chip,button.chip{min-height:44px;display:inline-flex;align-items:center;padding:10px 16px}
+/* botões pequenos */
+.btn-sm{min-height:44px}
+.btn-xs{min-height:44px}
+/* cards de rádio */
+.radio-card,.condition-opt{min-height:52px}
+/* mobilenav */
+.mobilenav a{padding:10px 2px;min-height:48px}
+/* gallery-thumb no mobile */
+@media (max-width:640px){
+  .gallery-thumb{width:72px;height:72px}
+  .tab{min-height:44px;display:inline-flex;align-items:center;padding:8px 14px}
+  .filter-opt{min-height:44px;display:flex;align-items:center}
+}
+
+/* ---- 5. Texto: nada abaixo de 12 px ---- */
+.pill{font-size:12px}
+.eyebrow{font-size:12px}
+.type-tile span{font-size:12px}
+.pcard-brand{font-size:12px}
+.hero-eyebrow{font-size:12px}
+.filter-group h4{font-size:12px}
+.flow-card .tag{font-size:12px}
+.hero-gloss i,.sell-steps li .mono{font-size:12px}
+.hero-examples span,.hero-examples a{font-size:12px}
+.adm-cellsub{font-size:12px}
+
+/* ---- 6. Campos: 16 px no mobile para evitar zoom do iOS ---- */
+@media (max-width:640px){
+  .input,select.input,textarea.input{font-size:16px}
+  .adm-search input,.adm-fee input{font-size:16px}
+  /* inputmode e autocomplete são adicionados via atributo no HTML */
+}
+
+/* ---- 7. Overflow: corrigir vazamentos de layout ---- */
+
+/* Dash-grid: items não crescem além da coluna */
+.dash-grid>*{min-width:0;overflow-x:hidden}
+
+/* Checkout: grid items respeitam o tamanho da coluna */
+.checkout-layout{overflow-x:hidden}
+.checkout-layout>*{min-width:0;max-width:100%}
+.wizard-steps{min-width:0}
+@media (max-width:480px){
+  .wizard-actions{flex-wrap:wrap}
+  .wizard-actions>.btn{flex:1 1 auto;min-width:0}
+}
+
+/* Dash-side responsiva: horizontal rolável em mobile */
+@media (max-width:900px){
+  .dash-grid{grid-template-columns:1fr}
+  .dash-side{flex-direction:row;overflow-x:auto;gap:4px;padding-bottom:8px;position:static;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .dash-side::-webkit-scrollbar{display:none}
+  .dash-link{white-space:nowrap;flex:none;padding:10px 14px}
+  .dash-link:hover{padding-left:14px}
+  .dash-side .cnt{position:static;margin-left:4px}
+}
+
+/* Painel admin: barra de seções sticky no topo */
+@media (max-width:900px){
+  .adm.section-tight{padding-top:0}
+  .adm .dash-side{position:sticky;top:60px;z-index:10;background:var(--color-surface);border-bottom:1px solid var(--color-border);padding:8px 0;margin-bottom:16px;padding-left:16px;padding-right:16px}
+}
+
+/* Tabelas admin: scroll horizontal próprio em mobile */
+@media (max-width:640px){
+  .adm-table-wrap{-webkit-overflow-scrolling:touch}
+  .adm-table{font-size:12.5px}
+  .adm-table th{font-size:11px}
+}
+
+/* Indicadores admin: 2 colunas em mobile */
+@media (max-width:640px){
+  .adm-kpis{grid-template-columns:repeat(2,1fr)}
+  .adm-kpis .stat-tile .n{font-size:20px;white-space:normal;word-break:break-all}
+  .adm-cols{grid-template-columns:1fr}
+  .adm-detail{grid-template-columns:1fr}
+}
+
+/* Como funciona: 2→1 coluna */
+@media (max-width:640px){
+  .hiw-grid{grid-template-columns:1fr !important}
+}
+
+/* Rodapé: "gimme" grande escala com clamp */
+@media (max-width:640px){
+  .footer-wordmark{font-size:clamp(48px,20vw,100px) !important}
+}
+
+/* Sell-band: empilhar em mobile */
+@media (max-width:640px){
+  .sell-band{grid-template-columns:1fr}
+  .sell-band .sb-media{min-height:220px}
+  .sell-band .sb-text{padding:24px 20px}
+}
+
+/* Flow-cards: empilhar em mobile */
+@media (max-width:640px){
+  .flow-cards{grid-template-columns:1fr}
+}
+
+/* Product grid: 2 colunas sempre; 1 coluna só abaixo de 360px */
+@media (max-width:360px){
+  .product-grid,.grid-2{grid-template-columns:1fr}
+}
+
+/* Galeria de produto: ocultar thumbs laterais em mobile, usar scroll horizontal */
+@media (max-width:640px){
+  .gallery-layout{grid-template-columns:1fr}
+  .gallery-thumbs{flex-direction:row;overflow-x:auto;order:2;scrollbar-width:none}
+  .gallery-thumbs::-webkit-scrollbar{display:none}
+}
+
+/* Topbar: reduzir para caber em 320px */
+@media (max-width:480px){
+  .topbar-row{gap:8px}
+  .btn-sell span{display:none}
+  .btn-sell{padding:11px}
+  .brand{font-size:22px}
+  .brand small{display:none}
+  .nav-main{display:none}
+}
+
+/* Mobilenav: padding-bottom para não cobrir conteúdo */
+@media (max-width:1000px){
+  body{padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+}
+
+/* Modal: bottom sheet em mobile */
+@media (max-width:640px){
+  .modal-overlay{align-items:flex-end}
+  .modal-box{border-radius:var(--radius-xl) var(--radius-xl) 0 0;width:100%;max-width:100%;margin:0;max-height:90dvh;overflow-y:auto}
+}
+
+/* Fitting: barra de progresso compacta */
+@media (max-width:640px){
+  .fit-progress{height:40px}
+}
+
+/* Checkout: indicador compacto em mobile */
+@media (max-width:640px){
+  .wizard-step .lbl{display:none}
+  .wizard-step.current .lbl{display:block}
+  .wizard-step{gap:4px}
+}
+
+/* Cursor de bola: já está protegido por (hover:hover) no JS, mas garantir via CSS */
+@media (pointer:coarse){
+  #ballcur{display:none !important}
+  body,*{cursor:auto !important}
+}
 </style>
 </head>
 <body>
@@ -1814,7 +2009,7 @@ function renderTopbar(){
     </nav>
     <form class="searchbar-desktop" data-form="topsearch" role="search">
       ${icon('search')}
-      <input type="text" name="q" placeholder="Buscar" autocomplete="off" aria-label="Buscar">
+      <input type="text" name="q" placeholder="Buscar" autocomplete="off" aria-label="Buscar" enterkeyhint="search">
     </form>
     <div class="nav-actions">
       <button class="icon-btn" data-nav="#/busca" aria-label="Buscar" title="Buscar">${icon('search')}</button>
@@ -2427,7 +2622,7 @@ function viewHowItWorks(){
   ];
   return section(`
     <div class="wrap page-head"><h1>Como funciona</h1><p style="color:var(--color-ink-muted);margin-top:6px;max-width:60ch">O Gimme Golf Shop foi pensado para quem joga golfe de verdade, com informações específicas de equipamento em cada etapa da compra e da venda.</p></div>
-    <div class="wrap section-tight" style="display:grid;grid-template-columns:1fr 1fr;gap:40px">
+    <div class="wrap section-tight hiw-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:40px">
       <div>
         <div class="eyebrow" style="margin-bottom:10px">Para compradores</div>
         ${buyerSteps.map((s,i)=>`<div class="hiw-step"><div class="hiw-num mono">0${i+1}</div><div><h3>${s[0]}</h3><p>${s[1]}</p></div></div>`).join('')}
@@ -2795,7 +2990,7 @@ function stepComplementos(draft){
 }
 function stepPreco(draft){
   return `<h3 style="font-size:16px;margin-bottom:16px">Preço</h3>
-    <div class="field" style="max-width:240px"><label>Por quanto você quer vender?</label><input class="input" type="number" min="0" step="0.01" name="price" value="${draft.price||''}" placeholder="R$" required></div>
+    <div class="field" style="max-width:240px"><label>Por quanto você quer vender?</label><input class="input" type="number" min="0" step="0.01" name="price" value="${draft.price||''}" placeholder="R$" inputmode="decimal" required></div>
     ${switchField('offersAccepted', draft.offersAccepted!==false, 'Aceitar ofertas', 'Compradores poderão propor um valor diferente do anunciado')}`;
 }
 function previewCardStatic(p){
@@ -3809,13 +4004,13 @@ function viewCheckout(productId, params){
   } else if(step===2){
     const a = CHECKOUT_DATA.address;
     stepHtml = `<h3 style="font-size:16px;margin-bottom:16px">Endereço de entrega</h3>
-      <div class="field"><label>Nome completo</label><input class="input" name="fullName" value="${escapeHtml(a.name)}" required></div>
-      <div class="field"><label>Rua e número</label><input class="input" name="street" value="${escapeHtml(a.street)}" placeholder="Rua, número, complemento" required></div>
+      <div class="field"><label>Nome completo</label><input class="input" name="fullName" value="${escapeHtml(a.name)}" autocomplete="name" required></div>
+      <div class="field"><label>Rua e número</label><input class="input" name="street" value="${escapeHtml(a.street)}" placeholder="Rua, número, complemento" autocomplete="street-address" required></div>
       <div class="field-row">
-        <div class="field"><label>Cidade</label><input class="input" name="city" value="${escapeHtml(a.city)}" required></div>
-        <div class="field"><label>Estado</label><select class="input" name="state">${BR_STATES.map(s=>`<option value="${s}" ${s===a.state?'selected':''}>${s}</option>`).join('')}</select></div>
+        <div class="field"><label>Cidade</label><input class="input" name="city" value="${escapeHtml(a.city)}" autocomplete="address-level2" required></div>
+        <div class="field"><label>Estado</label><select class="input" name="state" autocomplete="address-level1">${BR_STATES.map(s=>`<option value="${s}" ${s===a.state?'selected':''}>${s}</option>`).join('')}</select></div>
       </div>
-      <div class="field" style="max-width:180px"><label>CEP</label><input class="input" name="zip" value="${escapeHtml(a.zip)}" placeholder="00000-000" required></div>`;
+      <div class="field" style="max-width:180px"><label>CEP</label><input class="input" name="zip" value="${escapeHtml(a.zip)}" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code" required></div>`;
   } else if(step===3){
     stepHtml = `<h3 style="font-size:16px;margin-bottom:16px">Frete</h3>
       ${Object.entries(FREIGHT_OPTIONS).map(([k,f])=>`<label class="pay-option ${CHECKOUT_DATA.freight===k?'active':''}">

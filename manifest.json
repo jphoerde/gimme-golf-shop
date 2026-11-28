@@ -1,0 +1,12 @@
+{
+  "name": "Gimme Golf Shop",
+  "short_name": "Gimme Golf",
+  "description": "Marketplace brasileiro de equipamento de golfe usado e novo",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0F5132",
+  "icons": [
+    { "src": "favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
