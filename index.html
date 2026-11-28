@@ -970,6 +970,9 @@ html.ballcursor select{cursor:default !important}
 </div>
 <script>
 "use strict";
+/* Declare STORE at the very top to avoid TDZ errors in functions called
+   during data-structure initialization (e.g. sellerById). */
+let STORE = null;
 /* ============================================================
    SUPABASE — client
    ============================================================ */
@@ -1394,7 +1397,7 @@ async function syncOfferToSupabase(offer, productId){
    STORE — in-memory state + per-viewer localStorage persistence
    ============================================================ */
 const STORE_KEY = 'ggs_state_v4';
-let STORE = null;
+// STORE is declared at the top of the script to avoid TDZ issues.
 
 function freshState(){
   const q = {};
