@@ -4,16 +4,14 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { getPaymentProvider, getShippingProvider, assertProductionProviders } from '../_shared/providers.ts';
+import { corsHeaders, handleOptions, validateProductId, validateShippingCode, validateAddress } from '../_shared/cors.ts';
 
 assertProductionProviders();
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
-
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleOptions(req);
+  if (preflight) return preflight;
+  const headers = corsHeaders(req);
 
   try {
     const sbUser = createClient(
@@ -22,7 +20,7 @@ Deno.serve(async (req) => {
       { global: { headers: { Authorization: req.headers.get('Authorization')! } } },
     );
     const { data: { user }, error: authErr } = await sbUser.auth.getUser();
-    if (authErr || !user) return Response.json({ error: 'Não autenticado' }, { status: 401 });
+    if (authErr || !user) return Response.json({ error: 'Não autenticado' }, { status: 401, headers: headers });
 
     // Service role para operações privilegiadas (reserva atômica)
     const sbAdmin = createClient(
@@ -38,25 +36,31 @@ Deno.serve(async (req) => {
       };
     };
 
-    if (!body.productId || !body.shippingCode || !body.address) {
-      return Response.json({ error: 'Campos obrigatórios faltando' }, { status: 400 });
+    // Validar e sanitizar input
+    let productId: string, shippingCode: string, address: ReturnType<typeof validateAddress>;
+    try {
+      productId    = validateProductId(body.productId);
+      shippingCode = validateShippingCode(body.shippingCode);
+      address      = validateAddress(body.address);
+    } catch (e) {
+      return Response.json({ error: (e as Error).message }, { status: 400, headers: headers });
     }
 
     // 1. Buscar produto e verificar disponibilidade
     const { data: product, error: prodErr } = await sbAdmin
       .from('products')
       .select('id, seller_id, status, price, data, stock_reserved, reserved_until')
-      .eq('id', body.productId)
+      .eq('id', productId)
       .single();
 
     if (prodErr || !product) {
-      return Response.json({ error: 'Produto não encontrado' }, { status: 404 });
+      return Response.json({ error: 'Produto não encontrado' }, { status: 404, headers: headers });
     }
     if (product.status !== 'ativo') {
-      return Response.json({ error: 'Produto não disponível' }, { status: 409 });
+      return Response.json({ error: 'Produto não disponível' }, { status: 409, headers: headers });
     }
     if (product.seller_id === user.id) {
-      return Response.json({ error: 'Você não pode comprar o próprio anúncio' }, { status: 400 });
+      return Response.json({ error: 'Você não pode comprar o próprio anúncio' }, { status: 400, headers: headers });
     }
 
     // Verificar se já está reservado por outra pessoa
@@ -65,20 +69,20 @@ Deno.serve(async (req) => {
       product.reserved_until &&
       new Date(product.reserved_until) > new Date();
     if (isReserved) {
-      return Response.json({ error: 'Este item já está sendo comprado por outro usuário. Tente em alguns minutos.' }, { status: 409 });
+      return Response.json({ error: 'Este item já está sendo comprado por outro usuário. Tente em alguns minutos.' }, { status: 409, headers: headers });
     }
 
     // 2. Cotar frete
     const shipping = getShippingProvider();
     const shippingOptions = await shipping.quote({
       originCep: (product.data as Record<string, unknown>).origin_cep as string ?? '01310000',
-      destinationCep: body.address.zip.replace(/\D/g, ''),
+      destinationCep: address.zip,
       weightG:    Number((product.data as Record<string, unknown>).weight_g) || 1000,
       lengthCm:   30, widthCm: 20, heightCm: 10,
     });
-    const chosenOption = shippingOptions.find(o => o.code === body.shippingCode);
+    const chosenOption = shippingOptions.find(o => o.code === shippingCode);
     if (!chosenOption) {
-      return Response.json({ error: 'Opção de frete inválida' }, { status: 400 });
+      return Response.json({ error: 'Opção de frete inválida' }, { status: 400, headers: headers });
     }
 
     // 3. Calcular valores no servidor
@@ -99,7 +103,7 @@ Deno.serve(async (req) => {
     await sbAdmin.from('products').update({
       stock_reserved: true,
       reserved_until: reservedUntil,
-    }).eq('id', body.productId);
+    }).eq('id', productId);
 
     // 6. Criar o payment_intent no banco
     const { data: { dispatchSettings } } = await sbAdmin
@@ -167,10 +171,10 @@ Deno.serve(async (req) => {
       amountCents: priceCents + freightCents,
       expiresAt: charge.expiresAt,
       shipping: { label: chosenOption.label, priceCents: freightCents, estimatedDays: chosenOption.estimatedDays },
-    }, { headers: corsHeaders });
+    }, { headers: headers });
 
   } catch (err) {
     console.error('create-order error:', err);
-    return Response.json({ error: 'Erro interno' }, { status: 500, headers: corsHeaders });
+    return Response.json({ error: 'Erro interno' }, { status: 500, headers: headers });
   }
 });

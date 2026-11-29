@@ -4,17 +4,15 @@
 // Ações: confirmar pagamento, recusar, expirar, avançar rastreio, enviar e-mail de teste.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+import { corsHeaders, handleOptions } from '../_shared/cors.ts';
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  const preflight = handleOptions(req);
+  if (preflight) return preflight;
+  const headers = corsHeaders(req);
 
   if (Deno.env.get('APP_ENV') === 'production') {
-    return Response.json({ error: 'Painel de dev desabilitado em produção' }, { status: 403 });
+    return Response.json({ error: 'Painel de dev desabilitado em produção' }, { status: 403, headers });
   }
 
   const sbUser = createClient(
@@ -23,7 +21,7 @@ Deno.serve(async (req) => {
     { global: { headers: { Authorization: req.headers.get('Authorization')! } } },
   );
   const { data: { user } } = await sbUser.auth.getUser();
-  if (!user) return Response.json({ error: 'Não autenticado' }, { status: 401 });
+  if (!user) return Response.json({ error: 'Não autenticado' }, { status: 401, headers });
 
   const sbAdmin = createClient(
     Deno.env.get('SUPABASE_URL')!,
@@ -32,7 +30,7 @@ Deno.serve(async (req) => {
 
   // Verifica papel admin
   const { data: profile } = await sbAdmin.from('profiles').select('role').eq('id', user.id).single();
-  if (profile?.role !== 'admin') return Response.json({ error: 'Acesso negado' }, { status: 403 });
+  if (profile?.role !== 'admin') return Response.json({ error: 'Acesso negado' }, { status: 403, headers });
 
   const body = await req.json() as { action: string; payload: Record<string, unknown> };
 
@@ -100,7 +98,7 @@ Deno.serve(async (req) => {
         },
       ]);
 
-      return Response.json({ ok: true, orderId }, { headers: corsHeaders });
+      return Response.json({ ok: true, orderId }, { headers: headers });
     }
 
     case 'payment.fail': {
@@ -109,7 +107,7 @@ Deno.serve(async (req) => {
       // Libera a reserva do produto
       const { data: intent } = await sbAdmin.from('payment_intents').select('product_id').eq('id', intentId).single();
       if (intent) await sbAdmin.from('products').update({ stock_reserved: false, reserved_until: null }).eq('id', intent.product_id);
-      return Response.json({ ok: true }, { headers: corsHeaders });
+      return Response.json({ ok: true }, { headers: headers });
     }
 
     case 'tracking.advance': {
@@ -140,28 +138,28 @@ Deno.serve(async (req) => {
         order_id: orderId, type: `tracking.${status.toLowerCase()}`,
         actor_type: 'system', payload: { raw_status: status },
       });
-      return Response.json({ ok: true }, { headers: corsHeaders });
+      return Response.json({ ok: true }, { headers: headers });
     }
 
     case 'list.pending_payments': {
       const { data } = await sbAdmin
         .from('payment_intents').select('id, product_id, buyer_id, amount_cents, freight_cents, status, created_at, expires_at')
         .in('status', ['pending']).order('created_at', { ascending: false }).limit(50);
-      return Response.json({ items: data }, { headers: corsHeaders });
+      return Response.json({ items: data }, { headers: headers });
     }
 
     case 'list.email_jobs': {
       const { data } = await sbAdmin
         .from('email_jobs').select('id, type, recipient_email, subject, status, created_at')
         .order('created_at', { ascending: false }).limit(100);
-      return Response.json({ items: data }, { headers: corsHeaders });
+      return Response.json({ items: data }, { headers: headers });
     }
 
     case 'list.pending_orders': {
       const { data } = await sbAdmin
         .from('orders').select('id, data, created_at')
         .order('created_at', { ascending: false }).limit(50);
-      return Response.json({ items: data }, { headers: corsHeaders });
+      return Response.json({ items: data }, { headers: headers });
     }
 
     case 'run.email_processor': {
@@ -170,10 +168,10 @@ Deno.serve(async (req) => {
         `${Deno.env.get('SUPABASE_URL')}/functions/v1/process-email-jobs`,
         { method: 'POST', headers: { Authorization: `Bearer ${Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')}` } },
       );
-      return Response.json({ ok: inner.ok, status: inner.status }, { headers: corsHeaders });
+      return Response.json({ ok: inner.ok, status: inner.status }, { headers: headers });
     }
 
     default:
-      return Response.json({ error: `Ação desconhecida: ${body.action}` }, { status: 400, headers: corsHeaders });
+      return Response.json({ error: `Ação desconhecida: ${body.action}` }, { status: 400, headers });
   }
 });
