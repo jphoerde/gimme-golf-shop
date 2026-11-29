@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0A130F" media="(prefers-color-scheme: dark)">
+<!-- Security headers -->
+<meta http-equiv="X-Content-Type-Options" content="nosniff">
+<meta http-equiv="X-Frame-Options" content="SAMEORIGIN">
+<meta http-equiv="Referrer-Policy" content="strict-origin-when-cross-origin">
+<meta http-equiv="Permissions-Policy" content="geolocation=(), microphone=(), camera=(self)">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.supabase.co https://twgwikobhfzgiavxqxnh.supabase.co; connect-src 'self' https://*.supabase.co https://twgwikobhfzgiavxqxnh.supabase.co wss://*.supabase.co; frame-ancestors 'none'">
 <title>Gimme Golf Shop</title>
 <meta name="description" content="Marketplace de equipamento de golfe usado, com ficha técnica completa, fitting online e pagamento protegido.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -4067,11 +4073,13 @@ function paymentDetailFields(method, card){
       <div class="input mono" style="margin-top:10px;font-size:12px;user-select:all">00020126580014BR.GOV.BCB.PIX0136gimmegolfshop-demo-5c3f</div>
     </div>`;
   }
-  return `<div class="field"><label>Número do cartão</label><input class="input" name="cardNumber" value="${escapeHtml(card.number)}" placeholder="0000 0000 0000 0000"></div>
-    <div class="field"><label>Nome impresso no cartão</label><input class="input" name="cardName" value="${escapeHtml(card.name)}" placeholder="Como está no cartão"></div>
+  /* Dados de cartão nunca são pré-preenchidos do CHECKOUT_DATA.
+     O gateway real vai tokenizar esses campos via SDK próprio (jamais passam pelo servidor). */
+  return `<div class="field"><label>Número do cartão</label><input class="input" name="cardNumber" value="" placeholder="0000 0000 0000 0000" autocomplete="cc-number" inputmode="numeric"></div>
+    <div class="field"><label>Nome impresso no cartão</label><input class="input" name="cardName" value="" placeholder="Como está no cartão" autocomplete="cc-name"></div>
     <div class="field-row">
-      <div class="field"><label>Validade</label><input class="input" name="cardExp" value="${escapeHtml(card.exp)}" placeholder="MM/AA"></div>
-      <div class="field"><label>CVV</label><input class="input" name="cardCvv" value="${escapeHtml(card.cvv)}" placeholder="000"></div>
+      <div class="field"><label>Validade</label><input class="input" name="cardExp" value="" placeholder="MM/AA" autocomplete="cc-exp" inputmode="numeric"></div>
+      <div class="field"><label>CVV</label><input class="input" name="cardCvv" value="" placeholder="000" autocomplete="cc-csc" inputmode="numeric"></div>
     </div>`;
 }
 function createOrderFromCheckout(p){
@@ -4337,7 +4345,9 @@ const FORM_HANDLERS = {
   'price-range'(form){ const {params}=parseHash(); const p=new URLSearchParams(params.toString()); const min=fv(form,'priceMin'), max=fv(form,'priceMax'); if(min) p.set('priceMin',min); else p.delete('priceMin'); if(max) p.set('priceMax',max); else p.delete('priceMax'); go('#/busca?'+p.toString()); },
   async 'login'(form){
     const email=fv(form,'email').trim(), password=fv(form,'password').trim();
-    const next=form.dataset.next||'/';
+    const rawNext=form.dataset.next||'/';
+    // Rejeitar redirecionamentos para fora do site (open redirect)
+    const next = /^[/#]/.test(rawNext) && !rawNext.startsWith('//') ? rawNext : '/';
     if(!email||!password){ toast('Preencha e-mail e senha.'); return; }
     const btn=form.querySelector('button[type=submit]');
     if(btn){ btn.disabled=true; btn.textContent='Entrando…'; }
