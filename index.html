@@ -10,7 +10,7 @@
 <meta http-equiv="X-Frame-Options" content="SAMEORIGIN">
 <meta http-equiv="Referrer-Policy" content="strict-origin-when-cross-origin">
 <meta http-equiv="Permissions-Policy" content="geolocation=(), microphone=(), camera=(self)">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.supabase.co https://twgwikobhfzgiavxqxnh.supabase.co https://lh3.googleusercontent.com; connect-src 'self' https://*.supabase.co https://twgwikobhfzgiavxqxnh.supabase.co wss://*.supabase.co; form-action 'self' https://accounts.google.com; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://*.supabase.co https://twgwikobhfzgiavxqxnh.supabase.co https://lh3.googleusercontent.com; connect-src 'self' https://*.supabase.co https://twgwikobhfzgiavxqxnh.supabase.co wss://*.supabase.co https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; form-action 'self' https://accounts.google.com; frame-ancestors 'none'">
 <title>Gimme Golf Shop</title>
 <meta name="description" content="Marketplace de equipamento de golfe usado, com ficha técnica completa, fitting online e pagamento protegido.">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -672,7 +672,7 @@ form:not(:has(input[name="payment"]:checked)) .payment-fields[data-for="pix"]{di
 
 /* ---------- footer ---------- */
 .footer{background:var(--color-night);color:rgba(241,245,240,.7);padding:56px 0 0;margin-top:64px;overflow:hidden}
-.footer-grid{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:28px}
+.footer-grid{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr 1fr;gap:28px}
 @media (max-width:640px){.footer-grid{grid-template-columns:1fr 1fr}}
 .footer .brand{color:var(--color-on-night)}
 .footer .brand-ball{box-shadow:none}
@@ -701,6 +701,9 @@ form:not(:has(input[name="payment"]:checked)) .payment-fields[data-for="pix"]{di
 .btn-google{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:11px 16px;border:1px solid var(--color-border-strong);border-radius:var(--radius-m);background:var(--color-surface);color:var(--color-ink);font-size:14px;font-weight:600;cursor:pointer;transition:background .2s,border-color .2s;min-height:44px}
 .btn-google:hover{background:var(--color-surface-alt);border-color:var(--color-ink)}
 .btn-google svg{width:18px;height:18px;flex:none}
+.gsi-wrap{width:100%;display:flex;justify-content:center;min-height:44px}
+.gsi-wrap [data-gsi-slot]{display:flex;justify-content:center;width:100%}
+.gsi-wrap [data-gsi-slot][hidden]{display:none}
 .oauth-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;min-height:40vh;color:var(--color-ink-muted);font-size:14px}
 
 /* ---------- how it works ---------- */
@@ -1557,6 +1560,74 @@ function googleIcon(){
   </svg>`;
 }
 
+/* ---------- Login com Google via Google Identity Services ----------
+   O botão oficial do Google faz o login dentro do próprio site, então a tela
+   do Google mostra gimmegolf.com.br em vez do domínio do Supabase. O token
+   recebido vai para o Supabase com signInWithIdToken. Se o script do Google
+   não carregar, o botão antigo (redirect OAuth via Supabase) continua visível. */
+const GOOGLE_CLIENT_ID = '802310665926-1r1arn0omlpg6a60dhsblmm9tu75qq0o.apps.googleusercontent.com';
+let _gsiLoad = null;
+let pendingGoogleNext = null;
+function safeNextPath(n){ return (typeof n==='string' && n.startsWith('/') && !n.startsWith('//')) ? n : '/'; }
+function loadGsi(){
+  if(window.google?.accounts?.id) return Promise.resolve();
+  if(!_gsiLoad){
+    _gsiLoad = new Promise((resolve, reject)=>{
+      const s = document.createElement('script');
+      s.src = 'https://accounts.google.com/gsi/client';
+      s.async = true;
+      s.onload = resolve;
+      s.onerror = ()=>{ _gsiLoad = null; reject(new Error('gsi load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+  return _gsiLoad;
+}
+async function sha256Hex(str){
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function mountGoogleButtons(){
+  const wraps = document.querySelectorAll('[data-gsi]');
+  if(!wraps.length) return;
+  try{ await loadGsi(); }catch(e){ return; }
+  const rawNonce = crypto.randomUUID() + crypto.randomUUID();
+  const hashedNonce = await sha256Hex(rawNonce);
+  window.google.accounts.id.initialize({
+    client_id: GOOGLE_CLIENT_ID,
+    nonce: hashedNonce,
+    callback: (resp)=>handleGoogleCredential(resp, rawNonce),
+    ux_mode: 'popup',
+    auto_select: false,
+    itp_support: true,
+    use_fedcm_for_button: true,
+  });
+  wraps.forEach(wrap=>{
+    if(!wrap.isConnected) return;
+    const slot = wrap.querySelector('[data-gsi-slot]');
+    const fallback = wrap.querySelector('.btn-google');
+    const width = Math.max(200, Math.min(400, Math.floor(wrap.clientWidth || 320)));
+    wrap.dataset.gsiActive = '1';
+    window.google.accounts.id.renderButton(slot, {
+      type:'standard', theme:'outline', size:'large', text:'continue_with',
+      shape:'rectangular', logo_alignment:'center', width, locale:'pt-BR',
+      click_listener: ()=>{ pendingGoogleNext = safeNextPath(wrap.dataset.gsi); },
+    });
+    slot.hidden = false;
+    if(fallback) fallback.hidden = true;
+  });
+}
+async function handleGoogleCredential(resp, rawNonce){
+  if(!pendingGoogleNext) pendingGoogleNext = '/';
+  const {error} = await sb.auth.signInWithIdToken({ provider:'google', token: resp.credential, nonce: rawNonce });
+  if(error){
+    pendingGoogleNext = null;
+    console.error('Google signInWithIdToken:', error);
+    toast('Erro ao entrar com o Google: '+error.message);
+  }
+  // Sucesso: onAuthStateChange (SIGNED_IN) cria o perfil, carrega os dados e redireciona.
+}
+
 async function signInWithGoogle(next){
   const {error} = await sb.auth.signInWithOAuth({
     provider: 'google',
@@ -1721,8 +1792,9 @@ async function initStoreAsync(){
         await loadSupabaseUser(session.user);
         await Promise.all([loadUserOrders(), loadUserOffers(), loadUserFavorites()]);
         // Se veio de OAuth callback, limpar hash e redirecionar
-        if(isOAuthCallback || location.hash.startsWith('#access_token=')){
-          const nextParam = new URLSearchParams(location.search).get('next');
+        if(isOAuthCallback || location.hash.startsWith('#access_token=') || pendingGoogleNext){
+          const nextParam = pendingGoogleNext || new URLSearchParams(location.search).get('next');
+          pendingGoogleNext = null;
           const user = currentUser();
           const dest = nextParam || (user && !user.city ? '/perfil' : '/');
           history.replaceState(null, '', window.location.pathname);
@@ -1944,6 +2016,7 @@ function render(){
   renderTopbar();
   renderMobileNav();
   maybeStartTrackingPoll(segments);
+  mountGoogleButtons();
   if(typeof BallCursor!=='undefined') requestAnimationFrame(BallCursor.refresh);
 }
 
@@ -2170,6 +2243,9 @@ function footerHtml(){
         </div>
         <div><h5>Conta</h5>
           <a href="#/login">Entrar</a><a href="#/cadastro">Criar conta</a><a href="#/favoritos">Favoritos</a><a href="#/compras">Minhas compras</a>
+        </div>
+        <div><h5>Legal</h5>
+          <a href="/privacidade.html">Política de privacidade</a><a href="/termos.html">Termos de uso</a><a href="mailto:contato@gimmegolf.com.br">Contato</a>
         </div>
       </div>
       <div class="footer-bottom">
@@ -2564,7 +2640,7 @@ function viewLogin(params){
         <div class="eyebrow" style="margin-bottom:8px">Entrar</div>
         <h1 style="font-size:22px;margin-bottom:6px">Bem-vindo de volta</h1>
         <p style="font-size:13px;color:var(--color-ink-muted);margin-bottom:22px">Entre para comprar, favoritar e anunciar equipamentos.</p>
-        <button class="btn-google" data-action="login-google" data-next="${escapeHtml(next)}">${googleIcon()}Continuar com o Google</button>
+        <div class="gsi-wrap" data-gsi="${escapeHtml(next)}"><div data-gsi-slot hidden></div><button class="btn-google" data-action="login-google" data-next="${escapeHtml(next)}">${googleIcon()}Continuar com o Google</button></div>
         <div class="divider-or" style="margin:16px 0">ou entre com e-mail</div>
         <form data-form="login" data-next="${escapeHtml(next)}">
           <div class="field"><label>E-mail</label><input class="input" type="email" name="email" placeholder="voce@email.com" autocomplete="email" required></div>
@@ -2590,7 +2666,7 @@ function viewSignup(){
         <div class="eyebrow" style="margin-bottom:8px">Criar conta</div>
         <h1 style="font-size:22px;margin-bottom:6px">Comece a comprar e vender</h1>
         <p style="font-size:13px;color:var(--color-ink-muted);margin-bottom:22px">Seu perfil serve tanto para comprar quanto para vender equipamentos.</p>
-        <button class="btn-google" data-action="login-google" data-next="/perfil">${googleIcon()}Continuar com o Google</button>
+        <div class="gsi-wrap" data-gsi="/perfil"><div data-gsi-slot hidden></div><button class="btn-google" data-action="login-google" data-next="/perfil">${googleIcon()}Continuar com o Google</button></div>
         <div class="divider-or" style="margin:16px 0">ou cadastre com e-mail</div>
         <form data-form="signup">
           <div class="field"><label>Nome</label><input class="input" type="text" name="fullName" placeholder="Seu nome completo" required></div>
