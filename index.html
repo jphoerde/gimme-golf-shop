@@ -701,7 +701,8 @@ form:not(:has(input[name="payment"]:checked)) .payment-fields[data-for="pix"]{di
 .btn-google{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;padding:11px 16px;border:1px solid var(--color-border-strong);border-radius:var(--radius-m);background:var(--color-surface);color:var(--color-ink);font-size:14px;font-weight:600;cursor:pointer;transition:background .2s,border-color .2s;min-height:44px}
 .btn-google:hover{background:var(--color-surface-alt);border-color:var(--color-ink)}
 .btn-google svg{width:18px;height:18px;flex:none}
-.gsi-wrap{width:100%;display:flex;justify-content:center;min-height:44px}
+.gsi-wrap{width:100%;display:flex;flex-direction:column;align-items:center;min-height:44px}
+.gsi-wrap .btn-google[hidden]{display:none}
 .gsi-wrap [data-gsi-slot]{display:flex;justify-content:center;width:100%}
 .gsi-wrap [data-gsi-slot][hidden]{display:none}
 .oauth-loading{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;min-height:40vh;color:var(--color-ink-muted);font-size:14px}
@@ -1567,6 +1568,8 @@ function googleIcon(){
    não carregar, o botão antigo (redirect OAuth via Supabase) continua visível. */
 const GOOGLE_CLIENT_ID = '802310665926-1r1arn0omlpg6a60dhsblmm9tu75qq0o.apps.googleusercontent.com';
 let _gsiLoad = null;
+let _gsiMountSeq = 0;
+let gsiNextCandidate = '/';
 let pendingGoogleNext = null;
 function safeNextPath(n){ return (typeof n==='string' && n.startsWith('/') && !n.startsWith('//')) ? n : '/'; }
 function loadGsi(){
@@ -1588,11 +1591,15 @@ async function sha256Hex(str){
   return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
 }
 async function mountGoogleButtons(){
-  const wraps = document.querySelectorAll('[data-gsi]');
-  if(!wraps.length) return;
+  const seq = ++_gsiMountSeq;
+  if(!document.querySelector('[data-gsi]:not([data-gsi-active])')) return;
   try{ await loadGsi(); }catch(e){ return; }
   const rawNonce = crypto.randomUUID() + crypto.randomUUID();
   const hashedNonce = await sha256Hex(rawNonce);
+  // Outro render aconteceu enquanto esperávamos: ele monta os botões.
+  if(seq !== _gsiMountSeq) return;
+  const wraps = document.querySelectorAll('[data-gsi]:not([data-gsi-active])');
+  if(!wraps.length) return;
   window.google.accounts.id.initialize({
     client_id: GOOGLE_CLIENT_ID,
     nonce: hashedNonce,
@@ -1608,17 +1615,17 @@ async function mountGoogleButtons(){
     const fallback = wrap.querySelector('.btn-google');
     const width = Math.max(200, Math.min(400, Math.floor(wrap.clientWidth || 320)));
     wrap.dataset.gsiActive = '1';
+    gsiNextCandidate = safeNextPath(wrap.dataset.gsi);
     window.google.accounts.id.renderButton(slot, {
       type:'standard', theme:'outline', size:'large', text:'continue_with',
       shape:'rectangular', logo_alignment:'center', width, locale:'pt-BR',
-      click_listener: ()=>{ pendingGoogleNext = safeNextPath(wrap.dataset.gsi); },
     });
     slot.hidden = false;
     if(fallback) fallback.hidden = true;
   });
 }
 async function handleGoogleCredential(resp, rawNonce){
-  if(!pendingGoogleNext) pendingGoogleNext = '/';
+  pendingGoogleNext = gsiNextCandidate || '/';
   const {error} = await sb.auth.signInWithIdToken({ provider:'google', token: resp.credential, nonce: rawNonce });
   if(error){
     pendingGoogleNext = null;
