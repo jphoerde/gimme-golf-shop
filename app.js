@@ -1555,7 +1555,7 @@ function viewSignup(){
         <form data-form="signup">
           <div class="field"><label>Nome</label><input class="input" type="text" name="fullName" placeholder="Seu nome completo" required></div>
           <div class="field"><label>E-mail</label><input class="input" type="email" name="email" placeholder="voce@email.com" required></div>
-          <div class="field"><label>Senha</label><input class="input" type="password" name="password" placeholder="Crie uma senha" required></div>
+          <div class="field"><label>Senha</label><input class="input" type="password" name="password" placeholder="Mínimo 8 caracteres, com letras e números" minlength="8" pattern="(?=.*[A-Za-z])(?=.*[0-9]).{8,}" title="Use pelo menos 8 caracteres, com letras e números" autocomplete="new-password" required></div>
           <div class="field-row">
             <div class="field"><label>Cidade</label><input class="input" type="text" name="city" placeholder="Sua cidade" required></div>
             <div class="field"><label>Estado</label><select class="input" name="state" required><option value="">UF</option>${BR_STATES.map(s=>`<option value="${s}">${s}</option>`).join('')}</select></div>
