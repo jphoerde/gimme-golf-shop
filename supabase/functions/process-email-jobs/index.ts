@@ -4,12 +4,16 @@
 // Falha de envio NÃO impede a compra — apenas tenta novamente depois.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { getEmailProvider } from '../_shared/email-fake.ts';
+import { isServiceRoleRequest } from '../_shared/cors.ts';
+import { getEmailProvider } from '../_shared/providers.ts';
 
 const MAX_ATTEMPTS = 5;
 const RETRY_DELAYS_MIN = [1, 5, 15, 60, 240]; // espera crescente entre tentativas
 
-Deno.serve(async (_req) => {
+Deno.serve(async (req) => {
+  if (!isServiceRoleRequest(req)) {
+    return Response.json({ error: 'Acesso negado' }, { status: 401 });
+  }
   const sbAdmin = createClient(
     Deno.env.get('SUPABASE_URL')!,
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,

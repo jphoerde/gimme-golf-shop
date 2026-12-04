@@ -72,6 +72,18 @@ Deno.serve(async (req) => {
       return Response.json({ error: 'Este item já está sendo comprado por outro usuário. Tente em alguns minutos.' }, { status: 409, headers: headers });
     }
 
+    // Limite anti-abuso: no máximo 5 checkouts pendentes por comprador na última hora
+    // (impede travar anúncios de outras pessoas com reservas em série).
+    const { count: recentIntents } = await sbAdmin
+      .from('payment_intents')
+      .select('id', { count: 'exact', head: true })
+      .eq('buyer_id', user.id)
+      .eq('status', 'pending')
+      .gte('created_at', new Date(Date.now() - 3_600_000).toISOString());
+    if ((recentIntents ?? 0) >= 5) {
+      return Response.json({ error: 'Muitas tentativas de compra. Aguarde alguns minutos.' }, { status: 429, headers: headers });
+    }
+
     // 2. Cotar frete
     const shipping = getShippingProvider();
     const shippingOptions = await shipping.quote({
@@ -99,11 +111,21 @@ Deno.serve(async (req) => {
       .from('profiles').select('name, email').eq('id', user.id).single();
 
     // 5. Reservar o produto atomicamente (15 minutos para pagar)
+    // A condição no próprio UPDATE garante que, se duas pessoas clicarem ao mesmo
+    // tempo, só uma consegue a reserva.
     const reservedUntil = new Date(Date.now() + 15 * 60_000).toISOString();
-    await sbAdmin.from('products').update({
+    const nowIso = new Date().toISOString();
+    const { data: reservedRows, error: reserveErr } = await sbAdmin.from('products').update({
       stock_reserved: true,
       reserved_until: reservedUntil,
-    }).eq('id', productId);
+    })
+      .eq('id', productId)
+      .eq('status', 'ativo')
+      .or(`stock_reserved.is.null,stock_reserved.eq.false,reserved_until.is.null,reserved_until.lt.${nowIso}`)
+      .select('id');
+    if (reserveErr || !reservedRows || reservedRows.length === 0) {
+      return Response.json({ error: 'Este item já está sendo comprado por outro usuário. Tente em alguns minutos.' }, { status: 409, headers: headers });
+    }
 
     // 6. Criar o payment_intent no banco
     const { data: { dispatchSettings } } = await sbAdmin
@@ -115,7 +137,7 @@ Deno.serve(async (req) => {
 
     const { data: intent, error: intentErr } = await sbAdmin
       .from('payment_intents').insert({
-        product_id: body.productId,
+        product_id: productId,
         buyer_id: user.id,
         seller_id: product.seller_id,
         amount_cents: priceCents,
@@ -161,7 +183,7 @@ Deno.serve(async (req) => {
       type: 'checkout.initiated',
       actor_id: user.id,
       actor_type: 'buyer',
-      payload: { product_id: body.productId, amount_cents: priceCents + freightCents },
+      payload: { product_id: productId, amount_cents: priceCents + freightCents },
     });
 
     return Response.json({

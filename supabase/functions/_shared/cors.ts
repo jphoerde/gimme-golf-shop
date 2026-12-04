@@ -73,3 +73,23 @@ export function sanitize(val: unknown, maxLen = 500): string {
   if (typeof val !== 'string') return '';
   return val.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').slice(0, maxLen).trim();
 }
+
+// Comparação em tempo constante (não vaza, pelo tempo de resposta, quantos
+// caracteres do segredo estavam certos).
+function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) {
+    diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+// Funções internas (processadores de fila, cron) só aceitam a service role key.
+// A chave pública (anon) também é um JWT válido, então verify_jwt sozinho não basta.
+export function isServiceRoleRequest(req: Request): boolean {
+  const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '');
+  const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+  return token.length > 0 && key.length > 0 && timingSafeEqual(token, key);
+}

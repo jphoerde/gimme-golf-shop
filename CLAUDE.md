@@ -1,11 +1,11 @@
 # Gimme Golf Shop
 
-Marketplace de equipamento de golfe usado. SPA (Single Page App) em HTML/CSS/JS vanilla — um único arquivo `index.html` de ~4400 linhas.
+Marketplace de equipamento de golfe usado. SPA (Single Page App) em HTML/CSS/JS vanilla: `index.html` (HTML + CSS) e `app.js` (todo o JavaScript).
 
 ## Stack
 - **Frontend**: HTML + CSS + JS vanilla, sem frameworks
 - **Banco de dados**: Supabase (PostgreSQL)
-- **Auth**: Supabase Auth (email/senha)
+- **Auth**: Supabase Auth (email/senha + Google via Google Identity Services)
 - **Hospedagem**: GitHub Pages
 - **Domínio**: gimmegolf.com.br (DNS no GoDaddy)
 - **Repositório**: https://github.com/jphoerde/gimme-golf-shop
@@ -25,6 +25,8 @@ Marketplace de equipamento de golfe usado. SPA (Single Page App) em HTML/CSS/JS 
 | `offers` | Ofertas e contrapropostas |
 | `favorites` | Favoritos por usuário |
 
+Mais tabelas do marketplace em `supabase/migrations/` (001–004).
+
 ## Arquitetura
 - Todo o estado vive no objeto `STORE` (em memória + localStorage)
 - `initStoreAsync()` inicializa: carrega localStorage → renderiza imediatamente → sincroniza com Supabase → re-renderiza
@@ -37,6 +39,16 @@ Marketplace de equipamento de golfe usado. SPA (Single Page App) em HTML/CSS/JS 
 - `loadSupabaseProducts()` — merge produtos reais + demo
 - `loadUserOrders/Offers/Favorites()` — carrega dados do usuário logado
 - `syncOfferToSupabase(offer, pid)` — sincroniza oferta
+
+## Segurança (não desfazer)
+- **Sem JavaScript inline.** A CSP em `index.html` não tem `'unsafe-inline'` em `script-src`: todo JS vai em `app.js`, nada de `<script>` inline nem `onclick=` em templates (use `data-action`).
+- **Cache do app.js:** ao mudar `app.js`, aumente o `?v=` em `<script src="app.js?v=N">` no `index.html`.
+- **supabase-js é servido de `vendor/`** com versão fixa. Para atualizar: `npm pack @supabase/supabase-js@X`, conferir `dist.integrity`, copiar `dist/umd/supabase.js`.
+- **Dados do banco escritos por usuários** (produtos, perfis, ofertas, pedidos) passam por `sanitizeDbProduct` / `sanitizeDbRecord` / `sbProfileToUser` antes de virar HTML. Fotos só via `safePhotoHtml`. Mesmo assim, use `escapeHtml()` em interpolações novas.
+- **profiles:** e-mail e telefone não são legíveis pela API. Use `PROFILE_PUBLIC_COLUMNS`, nunca `select('*')` em profiles. O e-mail do próprio usuário vem de `session.user.email`.
+- **Triggers `guard_*` (migração 004)** protegem colunas sensíveis contra escrita pelo navegador (role, verified, ratings, status de pedido, moderação). Lógica de dinheiro e de status de pedido fica nas Edge Functions (service_role).
+- Políticas RLS com subquery: sempre qualifique colunas da tabela externa (`orders.seller_id`), senão o Postgres pode resolver para a tabela da subquery.
+- Funções internas (`process-*`) exigem a service role key (`isServiceRoleRequest`).
 
 ## Publicar mudanças
 ```bash

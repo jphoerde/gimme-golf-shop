@@ -4,11 +4,15 @@
 // Respeita limites da API dos Correios quando configurada.
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { isServiceRoleRequest } from '../_shared/cors.ts';
 import { getShippingProvider } from '../_shared/providers.ts';
 
 const STALE_DAYS = 10; // envios sem movimento por N dias viram alerta no admin
 
-Deno.serve(async (_req) => {
+Deno.serve(async (req) => {
+  if (!isServiceRoleRequest(req)) {
+    return Response.json({ error: 'Acesso negado' }, { status: 401 });
+  }
   const sbAdmin = createClient(
     Deno.env.get('SUPABASE_URL')!,
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
