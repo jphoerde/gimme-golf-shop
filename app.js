@@ -3730,7 +3730,7 @@ const CHANGE_ACTIONS = {
           // readAndResizeImage sempre gera JPEG, então a extensão é sempre .jpg (mesmo vindo de .heic/.png)
           const path = `${STORE.currentUserId}/${Date.now()}-${slugify(label)}.jpg`;
           const { data: uploaded, error: upErr } = await sb.storage
-            .from('product-photos').upload(path, blob, { contentType: blob.type, upsert: true });
+            .from('product-photos').upload(path, blob, { contentType: blob.type, upsert: false });
           if(!upErr && uploaded){
             const { data: { publicUrl } } = sb.storage.from('product-photos').getPublicUrl(path);
             if(!WIZARD_DATA.photoUploads) WIZARD_DATA.photoUploads = {};
