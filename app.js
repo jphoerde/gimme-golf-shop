@@ -1930,6 +1930,15 @@ function finalizePhotoSet(draft){
   return {labels: generatedLabelsFor(draft), photos: photosForProduct(draft)};
 }
 function finalizePhotos(draft){ return finalizePhotoSet(draft).photos; }
+function dataUrlToBlob(dataUrl){
+  const comma = dataUrl.indexOf(',');
+  const header = dataUrl.slice(0, comma);
+  const mime = (header.match(/^data:([^;,]+)/)||[])[1] || 'image/jpeg';
+  const bin = atob(dataUrl.slice(comma+1));
+  const bytes = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
 function readAndResizeImage(file, maxDim){
   return new Promise((resolve,reject)=>{
     const reader = new FileReader();
@@ -3716,13 +3725,12 @@ const CHANGE_ACTIONS = {
       if(isRealUser(STORE.currentUserId)){
         const { data:{ session } } = await sb.auth.getSession();
         if(session){
-          // Converter dataUrl para blob
-          const res = await fetch(dataUrl);
-          const blob = await res.blob();
-          const ext = file.name.split('.').pop() || 'jpg';
-          const path = `${STORE.currentUserId}/${Date.now()}-${slugify(label)}.${ext}`;
+          // Converter dataUrl para blob sem fetch(): a CSP (connect-src) bloqueia fetch de data: URLs
+          const blob = dataUrlToBlob(dataUrl);
+          // readAndResizeImage sempre gera JPEG, então a extensão é sempre .jpg (mesmo vindo de .heic/.png)
+          const path = `${STORE.currentUserId}/${Date.now()}-${slugify(label)}.jpg`;
           const { data: uploaded, error: upErr } = await sb.storage
-            .from('product-photos').upload(path, blob, { contentType: blob.type, upsert: true });
+            .from('product-photos').upload(path, blob, { contentType: blob.type, upsert: false });
           if(!upErr && uploaded){
             const { data: { publicUrl } } = sb.storage.from('product-photos').getPublicUrl(path);
             if(!WIZARD_DATA.photoUploads) WIZARD_DATA.photoUploads = {};
@@ -3730,6 +3738,7 @@ const CHANGE_ACTIONS = {
             render();
             return;
           }
+          if(upErr) console.error('Upload da foto para o Storage falhou:', upErr);
         }
       }
       // Fallback: data URL local (usuários demo ou falha no upload)
