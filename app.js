@@ -19,6 +19,7 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
    GIMME GOLF SHOP — data model
    ============================================================ */
 const BRANDS = ['TaylorMade','Callaway','Titleist','Ping','Cobra','Mizuno','Srixon','FootJoy','Nike'];
+const TACO_BRANDS = [...BRANDS,'PXG','LAB Golf','Scotty Cameron','Cleveland','Wilson','Odyssey','Bettinardi'];
 const CONDITION_LEVELS = ['Novo','Excelente','Muito bom','Bom','Usado','Muito usado'];
 const BALL_CONDITIONS = ['Novas','Pouco usadas','Usadas','Muito usadas'];
 const HANDS = ['Destro','Canhoto'];
@@ -2018,7 +2019,7 @@ function stepPhotos(draft){
 function stepIdentificacao(draft){
   return `<h3 style="font-size:16px;margin-bottom:16px">Identificação</h3>
     <div class="field-row">
-      <div class="field"><label>Marca</label><select class="input" name="brand" required><option value="">Selecione</option>${BRANDS.map(b=>`<option value="${b}" ${draft.brand===b?'selected':''}>${b}</option>`).join('')}</select></div>
+      <div class="field"><label>Marca</label><select class="input" name="brand" required><option value="">Selecione</option>${TACO_BRANDS.map(b=>`<option value="${b}" ${draft.brand===b?'selected':''}>${b}</option>`).join('')}</select></div>
       <div class="field"><label>Modelo</label><input class="input" type="text" name="model" value="${escapeHtml(draft.model||'')}" placeholder="Ex: Stealth 2" required></div>
     </div>
     <div class="field"><label>Tipo de taco</label>${radioCards('type', CLUB_TYPES, draft.type)}</div>
