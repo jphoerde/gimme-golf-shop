@@ -3093,17 +3093,22 @@ function viewCheckout(productId, params){
       <div class="payment-fields" data-for="pix" style="margin-top:16px">${paymentDetailFields('pix', CHECKOUT_DATA.card)}</div>`;
   }
 
+  const blocked = checkoutBlockedForUser(STORE.currentUserId);
+  const blockedNotice = blocked ? `<div class="card card-pad" data-checkout-blocked style="background:var(--color-surface-alt);border:none;margin-bottom:16px;font-size:13.5px">
+      <b>Pagamento online em breve.</b> Ainda não é possível concluir compras pelo site. Você pode revisar o pedido, mas nenhum pedido será criado e nada será cobrado.
+    </div>` : '';
   return section(`
     <div class="wrap page-head"><h1>Finalizar compra</h1></div>
     <div class="wrap section-tight">
       <div class="checkout-layout">
         <div class="card card-pad">
+          ${blockedNotice}
           ${checkoutStepsIndicator(step)}
           <form data-form="checkout-step" data-step="${step}" data-product-id="${p.id}">
             ${stepHtml}
             <div class="wizard-actions">
               ${step>1?`<button type="submit" class="btn btn-outline" name="dir" value="back">${icon('chevronLeft')}Voltar</button>`:'<a href="#/produto/'+p.id+'" class="btn btn-outline">'+icon('chevronLeft')+'Cancelar</a>'}
-              <button type="submit" class="btn btn-primary" name="dir" value="next">${step<4?'Continuar':'Confirmar e pagar'}${icon('chevronRight')}</button>
+              <button type="submit" class="btn btn-primary" name="dir" value="next">${step<4?'Continuar':(blocked?'Pagamento indisponível':'Confirmar e pagar')}${icon('chevronRight')}</button>
             </div>
           </form>
         </div>
@@ -3138,8 +3143,18 @@ function paymentDetailFields(method, card){
       <div class="field"><label>CVV</label><input class="input" name="cardCvv" value="" placeholder="000" autocomplete="cc-csc" inputmode="numeric"></div>
     </div>`;
 }
+/* Pagamento online ainda não existe (o Pix é simulado). Enquanto for assim,
+   conta real não conclui compra: nenhum pedido é criado e nada é cobrado.
+   Quando o gateway estiver pronto, o checkout de conta real deve chamar a Edge
+   Function create-order (reserva + cobrança) e o pedido nasce no webhook. */
+const ONLINE_PAYMENTS_ENABLED = false;
+function checkoutBlockedForUser(userId){
+  return !ONLINE_PAYMENTS_ENABLED && isRealUser(userId);
+}
+const CHECKOUT_UNAVAILABLE_MSG = 'O pagamento online ainda não está disponível. Nenhum pedido foi criado e nada foi cobrado.';
 function createOrderFromCheckout(p){
   const user = currentUser();
+  if(checkoutBlockedForUser(user.id)) return null;
   const seller = sellerById(p.sellerId);
   const freight = FREIGHT_OPTIONS[CHECKOUT_DATA.freight].price;
   const addr = CHECKOUT_DATA.address;
@@ -3164,14 +3179,8 @@ function createOrderFromCheckout(p){
   const idx = STORE.products.findIndex(x=>x.id===p.id);
   if(idx>=0) STORE.products[idx].status = 'vendido';
   saveState();
-  if(isRealUser(order.buyerId)){
-    sb.from('orders').insert({
-      id: order.id, product_id: order.productId,
-      buyer_id: order.buyerId, seller_id: String(order.sellerId),
-      data: order,
-    }).then(({error})=>{ if(error) console.error('Supabase order sync:', error); });
-    sb.from('products').update({status:'vendido', data:{...p, status:'vendido'}}).eq('id', p.id).then(()=>{});
-  }
+  // Nunca grava no Supabase: pedido de verdade só nasce no servidor, depois do
+  // pagamento confirmado (migração 006 + supabase/functions/_shared/orders.ts).
   CHECKOUT_PRODUCT_ID = null; CHECKOUT_DATA = null;
   return order;
 }
@@ -3528,6 +3537,7 @@ const FORM_HANDLERS = {
     if(dir==='back'){ go(`#/checkout/${pid}?step=${step-1}`); return; }
     if(step<4){ go(`#/checkout/${pid}?step=${step+1}`); return; }
     const order = createOrderFromCheckout(p);
+    if(!order){ toast(CHECKOUT_UNAVAILABLE_MSG); return; }
     toast('Compra realizada com sucesso!');
     go(`#/compras/${order.id}?success=1`);
   },

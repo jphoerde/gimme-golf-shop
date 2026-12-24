@@ -149,6 +149,8 @@ Deno.serve(async (req) => {
         provider: Deno.env.get('PAYMENTS_PROVIDER') ?? 'fake',
         expires_at: reservedUntil,
         release_at: new Date(Date.now() + Number(protectionSettings?.value ?? 48) * 3_600_000).toISOString(),
+        // Endereço validado acima; vai para o pedido só depois do pagamento.
+        shipping: { address, code: chosenOption.code, label: chosenOption.label },
       }).select().single();
 
     if (intentErr) throw intentErr;

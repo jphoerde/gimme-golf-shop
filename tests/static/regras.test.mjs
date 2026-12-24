@@ -33,6 +33,10 @@ describe('JavaScript do site', () => {
     }
   });
 
+  test('app.js nunca grava pedido direto no banco (pedido nasce no servidor)', () => {
+    assert.doesNotMatch(APP, /from\(\s*['"]orders['"]\s*\)\s*\.(insert|upsert|update|delete)\b/);
+  });
+
   test('o cliente usa só a chave publicável (nunca a service role)', () => {
     const key = (APP.match(/const SUPABASE_KEY\s*=\s*'([^']+)'/) || [])[1];
     assert.ok(key && key.startsWith('sb_publishable_'), 'SUPABASE_KEY deve ser a chave sb_publishable_');
@@ -119,6 +123,20 @@ describe('banco (SQL)', () => {
     const politicas = [...SQL.matchAll(/create policy[\s\S]*?;/g)].map((m) => m[0]);
     const abertas = politicas.filter((p) => /for (insert|update|delete|all)/.test(p) && /(using|with check)\s*\(\s*true\s*\)/.test(p));
     assert.deepEqual(abertas, []);
+  });
+
+  test('navegador não escreve em orders: nenhuma policy de escrita sobra no fim das migrações', () => {
+    // Repassa schema.sql e as migrações em ordem, aplicando create/drop policy.
+    const ativas = new Map();
+    for (const m of SQL.matchAll(/(create|drop) policy (?:if exists )?"([^"]+)"\s+on (?:public\.)?([a-z_]+)([\s\S]*?);/g)) {
+      const [, acao, nome, tabela, resto] = m;
+      if (tabela !== 'orders') continue;
+      if (acao === 'drop') ativas.delete(nome);
+      else ativas.set(nome, (resto.match(/for (select|insert|update|delete|all)/) || [, 'all'])[1]);
+    }
+    const escrita = [...ativas].filter(([, cmd]) => cmd !== 'select').map(([n]) => n);
+    assert.deepEqual(escrita, []);
+    assert.match(SQL, /revoke insert, update, delete[^;]*on public\.orders from anon, authenticated/);
   });
 
   test('migrações numeradas em sequência, sem número repetido', () => {
