@@ -6,3 +6,7 @@ supabase/.temp/
 supabase/.branches/
 .DS_Store
 deno.lock
+# Saída dos testes (Playwright)
+test-results/
+playwright-report/
+blob-report/
