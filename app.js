@@ -815,14 +815,21 @@ function fmtDateLong(iso){
   if(isNaN(d)) return iso;
   return d.toLocaleDateString('pt-BR', {month:'long', year:'numeric'});
 }
+// Nome do produto sem repetir o tipo ("Putter teste" + "Putter" virava "Putter teste Putter").
+function productName(p){
+  const model = String(p.model||'');
+  if(p.category!=='taco' || !p.type || model.toLowerCase().includes(String(p.type).toLowerCase())) return model;
+  return model+' '+p.type;
+}
+function plural(n, um, varios){ return n+' '+(n===1?um:varios); }
 function timeAgo(iso){
   const d = new Date(iso), now = new Date();
   const days = Math.floor((now-d)/86400000);
   if(days<=0) return 'hoje';
   if(days===1) return 'ontem';
   if(days<7) return days+' dias atrás';
-  if(days<30) return Math.floor(days/7)+' semana(s) atrás';
-  return Math.floor(days/30)+' mês(es) atrás';
+  if(days<30) return plural(Math.floor(days/7),'semana','semanas')+' atrás';
+  return plural(Math.floor(days/30),'mês','meses')+' atrás';
 }
 function initialsOf(name){ return name.split(' ').filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase(); }
 function starString(rating){ const full=Math.round(rating); return '★★★★★'.slice(0,full)+'☆☆☆☆☆'.slice(0,5-full); }
@@ -1226,7 +1233,7 @@ function productCard(p){
   const fav = isFavorited(p.id);
   const showStatus = p.status!=='ativo';
   const alt = p.photos[1] ? p.photos[1].replace('class="plate', 'class="plate alt') : '';
-  const name = p.model+(p.category==='taco'?' '+p.type:'');
+  const name = productName(p);
   return `<article class="pcard" data-nav="#/produto/${p.id}" data-cursor="Ver" tabindex="0" role="link" aria-label="${escapeHtml(p.brand+' '+name)}">
     <div class="pcard-media">
       ${showStatus?`<div class="pcard-status">${pill(p.status)}</div>`:''}
@@ -1452,6 +1459,7 @@ function viewProduct(id){
   const qas = questionsFor(p.id);
   const answeredCount = qas.filter(q=>q.answer).length;
   const catLabel = p.category==='taco'?'Tacos':p.category==='bola'?'Bolas':'Sapatos';
+  const myOffer = myPendingOffer(p.id);
 
   return section(`
     <div class="wrap page-head" style="padding-bottom:0">
@@ -1459,7 +1467,7 @@ function viewProduct(id){
     </div>
     <div class="wrap section-tight">
       <div class="pdp-layout">
-        <div>
+        <div class="pdp-gallery">
           <div class="gallery" data-product-id="${p.id}">
             <div class="gallery-thumbs">
               ${p.photos.map((ph,i)=>`<div class="gallery-thumb ${i===0?'active':''}" data-action="gallery-select" data-index="${i}">${ph}</div>`).join('')}
@@ -1469,7 +1477,9 @@ function viewProduct(id){
               <div class="gallery-cap" id="gallery-cap">${photoCaption(p,0)}</div>
             </div>
           </div>
-          <div style="margin-top:32px">${scorecardBlock(p)}</div>
+        </div>
+        <div class="pdp-details">
+          <div>${scorecardBlock(p)}</div>
           ${p.description?`<div style="margin-top:24px">
             <h3 style="font-size:15px;margin-bottom:8px">Descrição do vendedor</h3>
             <p style="font-size:13.5px;color:var(--color-ink-muted);line-height:1.7">${escapeHtml(p.description)}</p>
@@ -1477,7 +1487,7 @@ function viewProduct(id){
 
           <div style="margin-top:36px" id="qa-section">
             <h3 style="font-size:17px;margin-bottom:4px">Perguntas sobre este produto</h3>
-            <p style="font-size:12.5px;color:var(--color-ink-muted);margin-bottom:16px">${qas.length? `${qas.length} pergunta(s) · ${answeredCount} respondida(s) publicamente` : 'Nenhuma pergunta ainda, seja o primeiro a perguntar.'}</p>
+            <p style="font-size:12.5px;color:var(--color-ink-muted);margin-bottom:16px">${qas.length? `${plural(qas.length,'pergunta','perguntas')} · ${plural(answeredCount,'respondida','respondidas')} publicamente` : 'Nenhuma pergunta ainda, seja o primeiro a perguntar.'}</p>
             ${qas.length? `<div>${qas.map(q=>qaItem(q,p,isOwner)).join('')}</div>` : ''}
             ${isOwner ? (qas.some(q=>!q.answer) ? `<div class="card card-pad" style="margin-top:14px;background:var(--color-surface-alt);border:none">
                 <p style="font-size:13px;color:var(--color-ink-muted)">Este é o seu anúncio. Responda as perguntas pendentes acima para ajudar outros compradores.</p>
@@ -1496,11 +1506,11 @@ function viewProduct(id){
           </div>
         </div>
 
-        <div>
+        <div class="pdp-info">
           <div class="pdp-title-row">
             <div>
               <div class="pcard-brand">${p.brand}</div>
-              <h1 style="font-size:24px">${p.model}${p.category==='taco'?' '+p.type:''}</h1>
+              <h1 style="font-size:24px">${productName(p)}</h1>
             </div>
             <button class="icon-btn" style="border:1px solid var(--color-border)" data-action="toggle-fav" data-id="${p.id}" aria-label="Favoritar">${icon(isFavorited(p.id)?'heart':'heart')}</button>
           </div>
@@ -1527,9 +1537,10 @@ function viewProduct(id){
           ` : `
             <div class="pdp-actions">
               <button class="btn btn-primary" data-action="buy-now" data-id="${p.id}">${icon('tag')}Comprar</button>
-              ${p.offersAccepted?`<button class="btn btn-outline" data-action="make-offer" data-id="${p.id}">Fazer uma oferta</button>`:''}
+              ${p.offersAccepted && !myOffer?`<button class="btn btn-outline" data-action="make-offer" data-id="${p.id}">Fazer uma oferta</button>`:''}
               <button class="btn btn-ghost" data-action="toggle-fav" data-id="${p.id}">${icon('heart')}${isFavorited(p.id)?'Favoritado':'Favoritar'}</button>
             </div>
+            ${myOffer?`<p class="pdp-offer-note" data-my-offer style="margin-top:10px">Você ofertou <b class="mono">${money(myOffer.amount)}</b> em ${fmtDate(myOffer.date)}. Aguardando a resposta do vendedor.</p>`:''}
           `}
 
           ${sellerMiniCard(p.sellerId)}
@@ -1537,7 +1548,7 @@ function viewProduct(id){
           <div class="trust-list">
             <div class="trust-item">${icon('checkCircle')}Ficha técnica completa e estruturada</div>
             <div class="trust-item">${icon('checkCircle')}${p.photos.length>1 ? p.photos.length+' imagens em diferentes ângulos' : 'Imagem do equipamento no anúncio'}</div>
-            <div class="trust-item">${icon('checkCircle')}${answeredCount>0? answeredCount+' pergunta(s) pública(s) respondida(s)':'Perguntas públicas abertas a qualquer comprador'}</div>
+            <div class="trust-item">${icon('checkCircle')}${answeredCount>0? (answeredCount===1?'1 pergunta pública respondida':answeredCount+' perguntas públicas respondidas'):'Perguntas públicas abertas a qualquer comprador'}</div>
             <div class="trust-item">${icon('checkCircle')}Vendedor no Gimme Golf Shop desde ${fmtDateLong(seller.joined)}</div>
             <div class="trust-item" style="color:var(--color-ink-faint)">${icon('clock')}Verificação de produto e de vendedor: em breve</div>
           </div>
@@ -1658,7 +1669,7 @@ function viewMyProfile(){
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:32px">
         <a href="#/vendedor" class="row-card" style="margin:0"><div class="info"><div class="title">${icon('grid')} Portal do vendedor</div><div class="sub">Gerenciar anúncios e vendas</div></div>${icon('chevronRight')}</a>
         <a href="#/compras" class="row-card" style="margin:0"><div class="info"><div class="title">${icon('box')} Minhas compras</div><div class="sub">Pedidos em andamento e concluídos</div></div>${icon('chevronRight')}</a>
-        <a href="#/favoritos" class="row-card" style="margin:0"><div class="info"><div class="title">${icon('heart')} Favoritos</div><div class="sub">${STORE.favorites.length} produto(s) salvos</div></div>${icon('chevronRight')}</a>
+        <a href="#/favoritos" class="row-card" style="margin:0"><div class="info"><div class="title">${icon('heart')} Favoritos</div><div class="sub">${plural(STORE.favorites.length,'produto salvo','produtos salvos')}</div></div>${icon('chevronRight')}</a>
       </div>
       <div class="card card-pad" style="max-width:520px">
         <h3 style="font-size:15px;margin-bottom:14px">Editar dados</h3>
@@ -2819,7 +2830,7 @@ function viewSellerListings(params){
       <div class="row-card">
         <a class="thumb" href="#/produto/${p.id}">${p.photos[0]}</a>
         <div class="info">
-          <a href="#/produto/${p.id}" style="text-decoration:none;color:inherit"><div class="title">${p.brand} ${p.model}${p.category==='taco'?' '+p.type:''}</div></a>
+          <a href="#/produto/${p.id}" style="text-decoration:none;color:inherit"><div class="title">${p.brand} ${productName(p)}</div></a>
           <div class="sub">${conditionLine(p)} · publicado ${timeAgo(p.createdAt)}</div>
           <div style="margin-top:4px">${pill(p.status)}</div>
         </div>
@@ -3127,7 +3138,7 @@ function viewCheckout(productId, params){
     stepHtml = `<h3 style="font-size:16px;margin-bottom:16px">Resumo da compra</h3>
       <div class="row-card" style="margin-bottom:0">
         <div class="thumb">${p.photos[0]}</div>
-        <div class="info"><div class="title">${p.brand} ${p.model}${p.category==='taco'?' '+p.type:''}</div><div class="sub">${conditionLine(p)} · Vendedor: ${escapeHtml(sellerOrPlaceholder(p.sellerId).name)}</div></div>
+        <div class="info"><div class="title">${p.brand} ${productName(p)}</div><div class="sub">${conditionLine(p)} · Vendedor: ${escapeHtml(sellerOrPlaceholder(p.sellerId).name)}</div></div>
         <div class="price mono">${money(p.price)}</div>
       </div>
       <div style="margin-top:18px" class="summary-line"><span>Produto</span><span class="mono">${money(p.price)}</span></div>
@@ -3436,14 +3447,19 @@ function viewMyPurchases(){
 /* ============================================================
    MODALS: OFFER / COUNTER-OFFER
    ============================================================ */
+function myPendingOffer(productId){
+  if(!STORE.currentUserId) return null;
+  return STORE.offers.find(o=>o.productId===productId && o.buyerId===STORE.currentUserId && o.status==='pendente') || null;
+}
 function openOfferModal(productId){
   const p = productById(productId);
   if(!p) return;
+  if(myPendingOffer(productId)){ toast('Você já tem uma oferta aguardando resposta neste anúncio.'); return; }
   openModal(`
     <h3>Fazer uma oferta</h3>
     <p style="font-size:12.5px;color:var(--color-ink-muted);margin-bottom:16px">Preço anunciado: <b class="mono">${money(p.price)}</b> · ${escapeHtml(p.brand)} ${escapeHtml(p.model)}</p>
     <form data-form="offer-amount" data-product-id="${p.id}">
-      <div class="field"><label>Qual valor você gostaria de oferecer?</label><input class="input" type="number" name="amount" min="1" step="0.01" placeholder="R$" required></div>
+      <div class="field"><label>Qual valor você gostaria de oferecer?</label><input class="input" type="number" name="amount" min="1" max="${Math.max(1, p.price-0.01).toFixed(2)}" step="0.01" placeholder="R$" required><span class="hint">A oferta precisa ser menor que o preço anunciado.</span></div>
       <div class="field"><label>Mensagem (opcional)</label><textarea class="input" name="message" placeholder="Ex: Fecho na hora se aceitar..."></textarea></div>
       <button class="btn btn-primary btn-block" type="submit">Enviar oferta</button>
     </form>
@@ -3586,14 +3602,19 @@ const FORM_HANDLERS = {
     if(location.hash.startsWith('#/produto/')) keepInView('#qa-section');
   },
   'offer-amount'(form){
-    const pid = form.dataset.productId, amount = Number(fv(form,'amount'));
-    if(!amount || amount<=0) return;
+    const pid = form.dataset.productId, amount = Math.round(Number(fv(form,'amount'))*100)/100;
+    const p = productById(pid);
+    if(!p) return;
+    if(!amount || amount<=0){ toast('Digite o valor da sua oferta.'); return; }
+    if(amount >= p.price){ toast('A oferta precisa ser menor que '+money(p.price)+'. Para pagar o preço anunciado, use Comprar.'); return; }
+    if(myPendingOffer(pid)){ closeModal(); toast('Você já tem uma oferta aguardando resposta neste anúncio.'); return; }
     const user = currentUser();
     const offer = {id:'o'+Date.now(), productId:pid, buyerId:user.id, buyerName:user.name, amount, status:'pendente', date:new Date().toISOString().slice(0,10), message: fv(form,'message').trim()};
     STORE.offers.unshift(offer);
     saveState(); closeModal();
     toast('Oferta enviada! O vendedor vai analisar seu valor.');
     syncOfferToSupabase(offer, pid);
+    if(location.hash.startsWith('#/produto/')) render();
   },
   'counter-offer'(form){
     const oid = form.dataset.offerId, amount = Number(fv(form,'amount'));
