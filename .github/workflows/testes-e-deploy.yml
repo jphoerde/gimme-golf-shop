@@ -1,0 +1,93 @@
+# Testes automatizados + publicação no GitHub Pages.
+#
+# - Em todo PR e todo push: roda a bateria de testes.
+# - Em push no main: só publica o site se TODOS os testes passarem.
+#
+# Para a publicação passar a sair daqui (e não mais direto do branch), em
+# Settings > Pages > Build and deployment > Source, escolha "GitHub Actions".
+# Enquanto estiver em "Deploy from a branch", o GitHub Pages continua
+# publicando sozinho e o job "publicar" abaixo não é usado de verdade.
+#
+# Os testes nunca falam com a produção: o Supabase e o Google são simulados
+# dentro do navegador de teste e não há segredos neste workflow.
+name: Testes e deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testes-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  testes:
+    name: Testes automatizados
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # necessário para comparar o app.js com a versão anterior
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Regras estáticas e Edge Functions
+        env:
+          CACHE_BUST_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # No primeiro push de um branch, "before" é só zeros: não há base para comparar.
+          if [ "$CACHE_BUST_BASE" = "0000000000000000000000000000000000000000" ]; then unset CACHE_BUST_BASE; fi
+          npm run test:unit
+
+      - name: Instalar navegador do Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Testes no navegador
+        run: npm run test:e2e
+
+      - name: Guardar relatório dos testes
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-playwright
+          path: playwright-report/
+          retention-days: 14
+
+  publicar:
+    name: Publicar no GitHub Pages
+    needs: testes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Montar o site (só os arquivos públicos)
+        run: |
+          mkdir -p _site
+          cp index.html app.js favicon.svg manifest.json legal.css privacidade.html termos.html CNAME _site/
+          cp -r img vendor _site/
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

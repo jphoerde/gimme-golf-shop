@@ -7,7 +7,13 @@
     "doc": "docs"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "npm run test:static && npm run test:functions",
+    "test:static": "node --test \"tests/static/*.test.mjs\"",
+    "test:functions": "node --import ./tests/unit/support/register.mjs --experimental-transform-types --no-warnings --test \"tests/unit/*.test.ts\"",
+    "test:e2e": "playwright test",
+    "test:e2e:ui": "playwright test --ui",
+    "serve": "node tests/support/static-server.mjs 4173"
   },
   "repository": {
     "type": "git",
@@ -16,12 +22,16 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "type": "commonjs",
+  "type": "module",
   "bugs": {
     "url": "https://github.com/jphoerde/gimme-golf-shop/issues"
   },
   "homepage": "https://github.com/jphoerde/gimme-golf-shop#readme",
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "playwright": "^1.65.1"
+  },
+  "engines": {
+    "node": ">=22.18"
   }
 }
