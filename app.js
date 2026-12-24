@@ -137,7 +137,11 @@ function buildSeedReports(){
   ];
 }
 const sellerById = id => (typeof STORE!=='undefined' && STORE ? STORE.users : SELLERS).find(s=>s.id===id);
-function sellerLocation(id){ const s=sellerById(id); return s? (s.city+', '+s.state) : ''; }
+function sellerLocation(id){ const s=sellerById(id); if(!s) return ''; return [s.city, s.state].filter(Boolean).join(', '); }
+// Vendedor real que ainda não carregou (ou perfil apagado): a tela não pode quebrar.
+function sellerOrPlaceholder(id){
+  return sellerById(id) || {id, name:'Vendedor', initials:'?', color:'#1B3B2C', rating:0, ratingCount:0, salesCount:0, city:'', state:'', bio:'', verified:false, role:'user', joined:new Date().toISOString().slice(0,10)};
+}
 
 /* ---------- product imagery ----------
    Every listing shows a studio render cut out on transparency, sitting on one
@@ -195,6 +199,14 @@ const TACO_HEAD_KIND = {'Driver':'driver','Madeira':'wood','Híbrido':'hybrid','
 /* ---------- products ---------- */
 const __pidCounters = {};
 function nextId(prefix){ __pidCounters[prefix] = (__pidCounters[prefix]||0)+1; return prefix+String(__pidCounters[prefix]).padStart(3,'0'); }
+// Anúncio novo: usuário real ganha um id aleatório (o contador recomeça a cada
+// carregamento e colidia com anúncios já gravados no banco); demo pula ids já usados.
+function newProductId(prefix, sellerId){
+  if(isRealUser(sellerId)) return prefix+'-'+crypto.randomUUID();
+  let id;
+  do { id = nextId(prefix); } while(STORE.products.some(p=>p.id===id));
+  return id;
+}
 
 function mkTaco(f){
   const id = nextId('t');
@@ -535,8 +547,8 @@ async function ensureGoogleProfile(user){
     id: user.id,
     name,
     email: user.email || '',
-    city: '',
-    state: '',
+    city: typeof meta.city==='string' ? meta.city.slice(0,80) : '',
+    state: BR_STATES.includes(meta.state) ? meta.state : '',
     bio: '',
     rating: 0, rating_count: 0, sales_count: 0, purchases_count: 0,
     initials: name.split(' ').filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase() || '?',
@@ -546,7 +558,7 @@ async function ensureGoogleProfile(user){
     joined: new Date().toISOString().slice(0,10),
   };
   const {error} = await sb.from('profiles').insert(profile);
-  if(error){ console.error('Erro ao criar perfil Google:', error); return false; }
+  if(error){ console.warn('Erro ao criar perfil Google:', error); return false; }
   return true;
 }
 
@@ -567,7 +579,47 @@ async function loadSupabaseProducts(){
   if(!data || !data.length) return;
   const sbIds = new Set(data.map(p => p.id));
   const demoProds = STORE.products.filter(p => !sbIds.has(p.id));
-  STORE.products = [...data.map(sanitizeDbProduct).filter(Boolean), ...demoProds];
+  const realProds = data.map(sanitizeDbProduct).filter(Boolean);
+  STORE.products = [...realProds, ...demoProds];
+  await loadSellerProfiles([...new Set(realProds.map(p=>p.sellerId).filter(Boolean))]);
+  // Localização vem do perfil atual do vendedor (o anúncio guardava uma cópia
+  // do momento da publicação, muitas vezes vazia).
+  realProds.forEach(p=>{ const loc = sellerLocation(p.sellerId); if(loc) p.location = loc; else if(!/[\p{L}\p{N}]/u.test(p.location||'')) p.location = ''; });
+}
+// Perfis públicos de quem tem anúncio real: sem isso a página do produto de
+// outro vendedor não tinha nome, nota nem cidade para mostrar.
+async function loadSellerProfiles(ids){
+  ids = ids.filter(id => id !== STORE.currentUserId && /^[0-9a-f-]{36}$/.test(id));
+  if(!ids.length) return;
+  const {data, error} = await sb.from('profiles').select(PROFILE_PUBLIC_COLUMNS).in('id', ids);
+  if(error || !Array.isArray(data)) return;
+  data.forEach(row=>{
+    const u = sbProfileToUser(row);
+    u.email = '';
+    const idx = STORE.users.findIndex(x=>x.id===u.id);
+    if(idx>=0) STORE.users[idx] = u; else STORE.users.push(u);
+  });
+}
+// Perguntas dos anúncios reais ficam na tabela questions. O RLS mostra a todos
+// as respondidas; as pendentes só para quem perguntou e para o vendedor.
+async function loadSupabaseQuestions(){
+  const realIds = STORE.products.filter(p=>isRealUser(p.sellerId)).map(p=>p.id);
+  if(!realIds.length) return;
+  const {data, error} = await sb.from('questions').select('id,product_id,buyer_id,buyer_name,text,answer,created_at').in('product_id', realIds);
+  if(error || !Array.isArray(data)) return;
+  realIds.forEach(pid=>{ STORE.questions[pid] = []; });
+  data.forEach(row=>{
+    if(!SAFE_ID.test(String(row.product_id||'')) || !SAFE_ID.test(String(row.id||''))) return;
+    (STORE.questions[row.product_id] = STORE.questions[row.product_id] || []).push(sbQuestionToLocal(row));
+  });
+}
+function sbQuestionToLocal(row){
+  return {
+    id: String(row.id), buyerId: row.buyer_id||null,
+    buyer: neutralizeText(row.buyer_name||'Comprador'), text: neutralizeText(row.text||''),
+    answer: row.answer ? neutralizeText(row.answer) : null,
+    date: String(row.created_at||new Date().toISOString()).slice(0,10),
+  };
 }
 async function loadUserOrders(){
   if(!STORE.currentUserId) return;
@@ -675,7 +727,7 @@ async function initStoreAsync(){
         // Garantir perfil existe (novo usuário Google)
         await ensureGoogleProfile(session.user);
         await loadSupabaseUser(session.user);
-        await Promise.all([loadUserOrders(), loadUserOffers(), loadUserFavorites()]);
+        await Promise.all([loadUserOrders(), loadUserOffers(), loadUserFavorites(), loadSupabaseQuestions()]);
         // Se veio de OAuth callback, limpar hash e redirecionar
         if(isOAuthCallback || location.hash.startsWith('#access_token=') || pendingGoogleNext){
           const nextParam = pendingGoogleNext || new URLSearchParams(location.search).get('next');
@@ -697,6 +749,7 @@ async function initStoreAsync(){
       await loadSupabaseUser(session.user);
     }
     await loadSupabaseProducts();
+    await loadSupabaseQuestions();
     if(STORE.currentUserId && isRealUser(STORE.currentUserId)){
       await Promise.all([loadUserOrders(), loadUserOffers(), loadUserFavorites()]);
     }
@@ -903,6 +956,12 @@ function render(){
   maybeStartTrackingPoll(segments);
   mountGoogleButtons();
   if(typeof BallCursor!=='undefined') requestAnimationFrame(BallCursor.refresh);
+}
+// render() sempre volta ao topo; depois de enviar algo no meio da página
+// (pergunta, resposta) devolve a pessoa ao trecho em que estava.
+function keepInView(selector){
+  const el = document.querySelector(selector);
+  if(el) el.scrollIntoView({block:'start', behavior:'instant' in window ? 'instant':'auto'});
 }
 
 function dispatch(seg, params){
@@ -1183,7 +1242,7 @@ function productCard(p){
       <div class="pcard-bottom">
         <div>
           <div class="pcard-price">${money(p.price)}</div>
-          <div class="pcard-loc">${icon('mapPin')}${p.location}</div>
+          ${p.location?`<div class="pcard-loc">${icon('mapPin')}${p.location}</div>`:''}
         </div>
       </div>
     </div>
@@ -1215,7 +1274,7 @@ function sellerMiniCard(sellerId, opts){
     <span class="avatar-circle" style="background:${s.color}">${s.initials}</span>
     <div class="info">
       <div class="name">${escapeHtml(s.name)}${s.verified?' <span title="Vendedor verificado" style="color:var(--color-success)">'+icon('shield')+'</span>':''}</div>
-      <div class="meta">${starsBlock(s.rating)} · ${s.salesCount} vendas · ${s.city}, ${s.state}</div>
+      <div class="meta">${starsBlock(s.rating)} · ${s.salesCount} vendas${s.city?' · '+escapeHtml(sellerLocation(s.id)):''}</div>
     </div>
     ${icon('chevronRight')}
   </a>`;
@@ -1387,7 +1446,7 @@ function scorecardBlock(p){
 function viewProduct(id){
   const p = productById(id);
   if(!p) return viewNotFound();
-  const seller = sellerById(p.sellerId);
+  const seller = sellerOrPlaceholder(p.sellerId);
   const isOwner = isLoggedIn() && STORE.currentUserId===p.sellerId;
   const sold = p.status==='vendido';
   const qas = questionsFor(p.id);
@@ -1420,9 +1479,9 @@ function viewProduct(id){
             <h3 style="font-size:17px;margin-bottom:4px">Perguntas sobre este produto</h3>
             <p style="font-size:12.5px;color:var(--color-ink-muted);margin-bottom:16px">${qas.length? `${qas.length} pergunta(s) · ${answeredCount} respondida(s) publicamente` : 'Nenhuma pergunta ainda, seja o primeiro a perguntar.'}</p>
             ${qas.length? `<div>${qas.map(q=>qaItem(q,p,isOwner)).join('')}</div>` : ''}
-            ${isOwner ? `<div class="card card-pad" style="margin-top:14px;background:var(--color-surface-alt);border:none">
+            ${isOwner ? (qas.some(q=>!q.answer) ? `<div class="card card-pad" style="margin-top:14px;background:var(--color-surface-alt);border:none">
                 <p style="font-size:13px;color:var(--color-ink-muted)">Este é o seu anúncio. Responda as perguntas pendentes acima para ajudar outros compradores.</p>
-              </div>` : (isLoggedIn() ? `
+              </div>` : '') : (isLoggedIn() ? `
               <form data-form="ask-question" data-product-id="${p.id}" style="margin-top:16px">
                 <div class="field">
                   <label>Tem alguma dúvida sobre este produto?</label>
@@ -1449,7 +1508,7 @@ function viewProduct(id){
           ${p.offersAccepted && !sold ? `<div class="pdp-offer-note">Vendedor aceita ofertas</div>`:''}
           <div class="pdp-quicktags">
             ${pill(p.status)}
-            <span class="pill pill-neutral">${icon('mapPin')}${p.location}</span>
+            ${p.location?`<span class="pill pill-neutral">${icon('mapPin')}${p.location}</span>`:''}
           </div>
 
           ${isOwner ? `
@@ -1489,6 +1548,7 @@ function viewProduct(id){
 }
 
 function qaItem(q,p,isOwner){
+  const seller = sellerOrPlaceholder(p.sellerId);
   return `<div class="qa-item">
     <div class="qa-q">
       ${icon('user')}
@@ -1498,12 +1558,12 @@ function qaItem(q,p,isOwner){
       </div>
     </div>
     ${q.answer ? `<div class="qa-a">
-      <span class="avatar-circle" style="background:${sellerById(p.sellerId).color};width:28px;height:28px;font-size:11px">${sellerById(p.sellerId).initials}</span>
+      <span class="avatar-circle" style="background:${seller.color};width:28px;height:28px;font-size:11px">${seller.initials}</span>
       <div style="flex:1">
-        <div class="qa-bubble seller"><span class="qa-name">${escapeHtml(sellerById(p.sellerId).name)} (vendedor)</span><br>${escapeHtml(q.answer)}</div>
+        <div class="qa-bubble seller"><span class="qa-name">${escapeHtml(seller.name)} (vendedor)</span><br>${escapeHtml(q.answer)}</div>
       </div>
     </div>` : isOwner ? `<form class="qa-a" data-form="answer-question" data-product-id="${p.id}" data-question-id="${q.id}" style="width:100%">
-      <span class="avatar-circle" style="background:${sellerById(p.sellerId).color};width:28px;height:28px;font-size:11px">${sellerById(p.sellerId).initials}</span>
+      <span class="avatar-circle" style="background:${seller.color};width:28px;height:28px;font-size:11px">${seller.initials}</span>
       <div style="flex:1;display:flex;gap:8px">
         <input class="input" name="answer" placeholder="Responder a esta pergunta..." required style="flex:1">
         <button class="btn btn-primary btn-sm" type="submit">Responder</button>
@@ -1515,7 +1575,7 @@ function qaItem(q,p,isOwner){
 /* ============================================================
    VIEW: LOGIN / CADASTRO
    ============================================================ */
-const BR_STATES = ['RS','SC','PR','SP','RJ','MG','ES','BA','GO','DF','PE','CE','PA','AM','MT','MS'];
+const BR_STATES = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
 
 function viewLogin(params){
   const next = params.get('next')||'/';
@@ -1606,7 +1666,7 @@ function viewMyProfile(){
           <div class="field"><label>Nome</label><input class="input" type="text" name="fullName" value="${escapeHtml(user.name)}" required></div>
           <div class="field-row">
             <div class="field"><label>Cidade</label><input class="input" type="text" name="city" value="${escapeHtml(user.city)}" required></div>
-            <div class="field"><label>Estado</label><select class="input" name="state">${BR_STATES.map(s=>`<option value="${s}" ${s===user.state?'selected':''}>${s}</option>`).join('')}</select></div>
+            <div class="field"><label>Estado</label><select class="input" name="state"><option value="">UF</option>${BR_STATES.map(s=>`<option value="${s}" ${s===user.state?'selected':''}>${s}</option>`).join('')}</select></div>
           </div>
           <div class="field"><label>Sobre você (mostrado no seu perfil público)</label><textarea class="input" name="bio">${escapeHtml(user.bio||'')}</textarea></div>
           <button class="btn btn-primary" type="submit">Salvar alterações</button>
@@ -1626,7 +1686,7 @@ function viewFavorites(){
           <a href="#/produto/${p.id}" class="thumb">${p.photos[0]}</a>
           <div class="info">
             <a href="#/produto/${p.id}"><div class="title">${p.brand} ${p.model}</div></a>
-            <div class="sub">${conditionLine(p)} · ${sellerById(p.sellerId).name} · ${p.location}</div>
+            <div class="sub">${conditionLine(p)} · ${escapeHtml(sellerOrPlaceholder(p.sellerId).name)}${p.location?' · '+p.location:''}</div>
             <div style="margin-top:4px">${pill(p.status)}</div>
           </div>
           <div class="price mono">${money(p.price)}</div>
@@ -1650,7 +1710,7 @@ function viewSellerPublic(sellerId){
         <span class="avatar-circle xl" style="background:${s.color}">${s.initials}</span>
         <div style="flex:1;min-width:220px">
           <div style="font-family:var(--font-display);font-size:22px;font-weight:600">${escapeHtml(s.name)} ${s.verified?icon('shield'):''}</div>
-          <div style="font-size:13px;color:var(--color-ink-muted);margin-top:2px">${icon('mapPin')} ${escapeHtml(s.city)}, ${s.state} · Membro desde ${fmtDateLong(s.joined)}</div>
+          <div style="font-size:13px;color:var(--color-ink-muted);margin-top:2px">${s.city?icon('mapPin')+' '+escapeHtml(sellerLocation(s.id))+' · ':''}Membro desde ${fmtDateLong(s.joined)}</div>
           <div style="margin-top:8px">${starsBlock(s.rating)} <span style="color:var(--color-ink-muted);font-size:12.5px">· ${s.salesCount} vendas realizadas</span></div>
         </div>
       </div>
@@ -1881,7 +1941,7 @@ function viewSearch(params){
           ${filterGroup('Marca', facetOptions(catScoped,'brand',p=>p.brand), params,'brand')}
           ${categoryFilters}
           ${filterGroup('Estado de conservação', facetOptions(catScoped,'condition',p=>p.condition).sort((a,b)=>conditionOptionsForCat.indexOf(a.value)-conditionOptionsForCat.indexOf(b.value)), params,'condition')}
-          ${filterGroup('Localização', facetOptions(catScoped,'location',p=>p.location), params,'loc')}
+          ${filterGroup('Localização', facetOptions(catScoped.filter(p=>p.location),'location',p=>p.location), params,'loc')}
           <div class="filter-group">
             <h4>Vendedor</h4>
             <select class="select-native" style="width:100%" data-onchange="apply-seller">
@@ -1965,9 +2025,9 @@ function collectFormIntoDraft(form, draft){
   for(const [k,v] of fd.entries()){ if(k==='dir') continue; draft[k]=v; }
   qsa('input[type=checkbox][name]', form).forEach(cb=>{ draft[cb.name] = cb.checked; });
 }
-function finalizeWizardProduct(kind, editId, status){
+async function finalizeWizardProduct(kind, editId, status){
   const draft = WIZARD_DATA;
-  const base = { ...draft, id: editId || nextId(kind==='taco'?'t':kind==='bola'?'b':'s'), category:kind, status, sellerId: STORE.currentUserId, price: Number(draft.price)||0 };
+  const base = { ...draft, id: editId || newProductId(kind==='taco'?'t':kind==='bola'?'b':'s', STORE.currentUserId), category:kind, status, sellerId: STORE.currentUserId, price: Number(draft.price)||0 };
   base._brandColor = BRAND_COLOR[base.brand]||'#1B3B2C';
   if(kind==='taco'){ base.condition = base.headCondition; base.offersAccepted = draft.offersAccepted!==false; base.headcover = !!draft.headcover; base.year = draft.year? Number(draft.year): null; }
   if(kind==='bola'){ base.condition = base.ballCondition; base.quantity = Number(draft.quantity)||1; base.offersAccepted=false; }
@@ -1977,15 +2037,22 @@ function finalizeWizardProduct(kind, editId, status){
   base.photoLabels = photoSet.labels;
   base.photos = photoSet.photos;
   if(!base.createdAt) base.createdAt = new Date().toISOString();
+  if(isRealUser(base.sellerId)){
+    // Grava antes de dizer "publicado": anúncio novo é INSERT (nunca sobrescreve
+    // outro), edição é UPDATE só do próprio anúncio.
+    const row = { status: base.status, price: base.price, data: base };
+    const {error} = editId
+      ? await sb.from('products').update(row).eq('id', base.id).eq('seller_id', base.sellerId)
+      : await sb.from('products').insert({ id: base.id, seller_id: base.sellerId, ...row });
+    if(error){
+      console.warn('Supabase product sync:', error);
+      toast('Não conseguimos salvar o anúncio agora. Confira sua conexão e tente de novo.');
+      return null;
+    }
+  }
   const idx = STORE.products.findIndex(p=>p.id===base.id);
   if(idx>=0) STORE.products[idx] = base; else STORE.products.push(base);
   saveState();
-  if(isRealUser(base.sellerId)){
-    sb.from('products').upsert({
-      id: base.id, seller_id: base.sellerId,
-      status: base.status, price: base.price, data: base,
-    }).then(({error})=>{ if(error) console.error('Supabase product sync:', error); });
-  }
   WIZARD_KIND=null; WIZARD_DATA=null; WIZARD_EDIT_ID=null; WIZARD_STEP=1;
   return base;
 }
@@ -2733,8 +2800,9 @@ function viewSellerDashboard(){
 
 function listingRowActions(p){
   const editHref = `#/vendedor/cadastrar/${p.category}/${p.id}`;
-  if(p.status==='ativo') return `<a href="${editHref}" class="btn btn-outline btn-sm">${icon('edit')}Editar</a><button class="btn btn-outline btn-sm" data-action="set-status" data-id="${p.id}" data-status="pausado">${icon('pause')}Pausar anúncio</button>`;
-  if(p.status==='pausado') return `<a href="${editHref}" class="btn btn-outline btn-sm">${icon('edit')}Editar</a><button class="btn btn-primary btn-sm" data-action="set-status" data-id="${p.id}" data-status="ativo">${icon('play')}Reativar anúncio</button>`;
+  const del = `<button class="btn btn-danger-outline btn-sm" data-action="delete-listing" data-id="${p.id}">${icon('trash')}Excluir</button>`;
+  if(p.status==='ativo') return `<a href="${editHref}" class="btn btn-outline btn-sm">${icon('edit')}Editar</a><button class="btn btn-outline btn-sm" data-action="set-status" data-id="${p.id}" data-status="pausado">${icon('pause')}Pausar anúncio</button>${del}`;
+  if(p.status==='pausado') return `<a href="${editHref}" class="btn btn-outline btn-sm">${icon('edit')}Editar</a><button class="btn btn-primary btn-sm" data-action="set-status" data-id="${p.id}" data-status="ativo">${icon('play')}Reativar anúncio</button>${del}`;
   if(p.status==='rascunho') return `<a href="${editHref}" class="btn btn-primary btn-sm">Continuar cadastro</a><button class="btn btn-danger-outline btn-sm" data-action="delete-listing" data-id="${p.id}">${icon('trash')}Excluir rascunho</button>`;
   if(p.status==='vendido'){ const ord = STORE.orders.find(o=>o.productId===p.id); return ord? `<a href="#/vendedor/vendas/${ord.id}" class="btn btn-outline btn-sm">Ver pedido</a>` : `<a href="#/produto/${p.id}" class="btn btn-outline btn-sm">Ver anúncio</a>`; }
   return `<a href="#/produto/${p.id}" class="btn btn-outline btn-sm">Ver anúncio</a>`;
@@ -3059,7 +3127,7 @@ function viewCheckout(productId, params){
     stepHtml = `<h3 style="font-size:16px;margin-bottom:16px">Resumo da compra</h3>
       <div class="row-card" style="margin-bottom:0">
         <div class="thumb">${p.photos[0]}</div>
-        <div class="info"><div class="title">${p.brand} ${p.model}${p.category==='taco'?' '+p.type:''}</div><div class="sub">${conditionLine(p)} · Vendedor: ${sellerById(p.sellerId).name}</div></div>
+        <div class="info"><div class="title">${p.brand} ${p.model}${p.category==='taco'?' '+p.type:''}</div><div class="sub">${conditionLine(p)} · Vendedor: ${escapeHtml(sellerOrPlaceholder(p.sellerId).name)}</div></div>
         <div class="price mono">${money(p.price)}</div>
       </div>
       <div style="margin-top:18px" class="summary-line"><span>Produto</span><span class="mono">${money(p.price)}</span></div>
@@ -3419,8 +3487,15 @@ const FORM_HANDLERS = {
     const {data, error}=await sb.auth.signInWithPassword({email, password});
     if(btn){ btn.disabled=false; btn.textContent='Entrar'; }
     if(error){ toast('E-mail ou senha incorretos.'); return; }
-    await loadSupabaseUser(data.user);
-    await Promise.all([loadUserOrders(), loadUserOffers(), loadUserFavorites()]);
+    // Conta sem perfil (ex.: cadastro que esperava confirmar o e-mail): cria o perfil agora.
+    let ok = await loadSupabaseUser(data.user);
+    if(!ok && await ensureGoogleProfile(data.user)) ok = await loadSupabaseUser(data.user);
+    if(!ok || !currentUser()){
+      toast('Não conseguimos carregar o seu perfil. Tente entrar de novo em instantes.');
+      await sb.auth.signOut();
+      return;
+    }
+    await Promise.all([loadUserOrders(), loadUserOffers(), loadUserFavorites(), loadSupabaseQuestions()]);
     toast('Bem-vindo de volta, '+currentUser().name.split(' ')[0]+'!');
     go('#'+next);
   },
@@ -3430,7 +3505,9 @@ const FORM_HANDLERS = {
     if(!name||!email||!password||!city||!state){ toast('Preencha todos os campos obrigatórios.'); return; }
     const btn=form.querySelector('button[type=submit]');
     if(btn){ btn.disabled=true; btn.textContent='Criando conta…'; }
-    const {data, error}=await sb.auth.signUp({email, password});
+    // Nome e cidade vão junto: se o perfil não puder ser criado agora (e-mail a
+    // confirmar), o primeiro login cria com esses dados.
+    const {data, error}=await sb.auth.signUp({email, password, options:{data:{full_name:name, city, state}}});
     if(btn){ btn.disabled=false; btn.textContent='Criar conta'; }
     if(error){ toast('Erro: '+error.message); return; }
     const colors=['#1B3B2C','#8A611A','#2F6B4F','#B3402A'];
@@ -3442,7 +3519,10 @@ const FORM_HANDLERS = {
       verified:false, joined:new Date().toISOString().slice(0,10),
     };
     const {error:pe}=await sb.from('profiles').insert(profile);
-    if(pe){ toast('Erro ao criar perfil: '+pe.message); return; }
+    if(pe){
+      if(!data.session){ toast('Conta criada! Confirme o seu e-mail e depois entre no site.'); go('#/login'); return; }
+      toast('Erro ao criar perfil: '+pe.message); return;
+    }
     await loadSupabaseUser(data.user);
     toast('Conta criada! Bem-vindo(a), '+name.split(' ')[0]+'.');
     go('#/perfil');
@@ -3468,24 +3548,42 @@ const FORM_HANDLERS = {
     toast('Perfil atualizado.');
     render();
   },
-  'ask-question'(form){
-    const pid = form.dataset.productId, text = fv(form,'question').trim();
+  async 'ask-question'(form){
+    const pid = form.dataset.productId, text = fv(form,'question').trim().slice(0,1000);
     if(!text) return;
+    const user = currentUser(), p = productById(pid);
+    if(!user || !p) return;
+    let q = {id:'q'+Date.now(), buyerId:user.id, buyer:user.name, text, answer:null, date:new Date().toISOString().slice(0,10)};
+    if(isRealUser(p.sellerId)){
+      if(!isRealUser(user.id)){ toast('Para perguntar neste anúncio, entre com a sua conta.'); return; }
+      const btn = form.querySelector('button[type=submit]'); if(btn) btn.disabled = true;
+      const {data, error} = await sb.from('questions').insert({product_id: pid, buyer_id: user.id, buyer_name: user.name, text}).select('id,product_id,buyer_id,buyer_name,text,answer,created_at').single();
+      if(btn) btn.disabled = false;
+      if(error || !data){ console.warn('Supabase question:', error); toast('Não conseguimos enviar a pergunta. Tente de novo.'); return; }
+      q = sbQuestionToLocal(data);
+    }
     if(!STORE.questions[pid]) STORE.questions[pid]=[];
-    const user = currentUser();
-    STORE.questions[pid].push({id:'q'+Date.now(), buyer:user.name, text, answer:null, date:new Date().toISOString().slice(0,10)});
+    STORE.questions[pid].push(q);
     saveState();
     toast('Pergunta enviada ao vendedor!');
     render();
+    keepInView('#qa-section');
   },
-  'answer-question'(form){
-    const pid=form.dataset.productId, qid=form.dataset.questionId, answer=fv(form,'answer').trim();
+  async 'answer-question'(form){
+    const pid=form.dataset.productId, qid=form.dataset.questionId, answer=fv(form,'answer').trim().slice(0,1000);
     if(!answer) return;
     const list = STORE.questions[pid]||[];
     const q = list.find(x=>x.id===qid);
-    if(q){ q.answer=answer; saveState(); }
+    if(!q) return;
+    const p = productById(pid);
+    if(p && isRealUser(p.sellerId)){
+      const {error} = await sb.from('questions').update({answer}).eq('id', qid);
+      if(error){ console.warn('Supabase answer:', error); toast('Não conseguimos publicar a resposta. Tente de novo.'); return; }
+    }
+    q.answer=answer; saveState();
     toast('Resposta publicada!');
     render();
+    if(location.hash.startsWith('#/produto/')) keepInView('#qa-section');
   },
   'offer-amount'(form){
     const pid = form.dataset.productId, amount = Number(fv(form,'amount'));
@@ -3505,21 +3603,22 @@ const FORM_HANDLERS = {
     toast('Contraproposta enviada ao comprador (simulado).');
     render();
   },
-  'wizard-step'(form, e){
+  async 'wizard-step'(form, e){
     const dir = e.submitter ? e.submitter.value : 'next';
     const kind = form.dataset.kind, editId = form.dataset.editId || null, step = Number(form.dataset.step);
     collectFormIntoDraft(form, WIZARD_DATA);
     if(dir==='back'){ go(`#/vendedor/cadastrar/${kind}${editId?'/'+editId:''}?step=${step-1}`); return; }
     if(dir==='next'){ go(`#/vendedor/cadastrar/${kind}${editId?'/'+editId:''}?step=${step+1}`); return; }
-    if(dir==='draft'){ finalizeWizardProduct(kind, editId, 'rascunho'); toast('Rascunho salvo.'); go('#/vendedor/anuncios?status=rascunho'); return; }
-    if(dir==='publish'){ const prod = finalizeWizardProduct(kind, editId, 'ativo'); toast('Anúncio publicado!'); go('#/produto/'+prod.id); return; }
+    if(dir==='draft'){ if(!await finalizeWizardProduct(kind, editId, 'rascunho')) return; toast('Rascunho salvo.'); go('#/vendedor/anuncios?status=rascunho'); return; }
+    if(dir==='publish'){ const prod = await finalizeWizardProduct(kind, editId, 'ativo'); if(!prod) return; toast('Anúncio publicado!'); go('#/produto/'+prod.id); return; }
   },
-  'simple-listing'(form, e){
+  async 'simple-listing'(form, e){
     const dir = e.submitter ? e.submitter.value : 'publish';
     const kind = form.dataset.kind, editId = form.dataset.editId || null;
     collectFormIntoDraft(form, WIZARD_DATA);
     const status = dir==='draft' ? 'rascunho' : 'ativo';
-    const prod = finalizeWizardProduct(kind, editId, status);
+    const prod = await finalizeWizardProduct(kind, editId, status);
+    if(!prod) return;
     toast(status==='rascunho' ? 'Rascunho salvo.' : 'Anúncio publicado!');
     go(status==='rascunho' ? '#/vendedor/anuncios?status=rascunho' : '#/produto/'+prod.id);
   },
@@ -3635,15 +3734,30 @@ const ACTIONS = {
     if(!isLoggedIn()){ go('#/login?next='+encodeURIComponent(currentPathFull())); return; }
     openOfferModal(pid);
   },
-  'set-status'(el){
+  async 'set-status'(el){
     const idx = STORE.products.findIndex(p=>p.id===el.dataset.id);
-    if(idx>=0){ STORE.products[idx].status = el.dataset.status; saveState(); toast(el.dataset.status==='ativo'?'Anúncio reativado.':'Anúncio pausado.'); render(); }
-  },
-  'delete-listing'(el){
-    if(confirm('Excluir este rascunho? Essa ação não pode ser desfeita.')){
-      STORE.products = STORE.products.filter(p=>p.id!==el.dataset.id);
-      saveState(); toast('Rascunho excluído.'); render();
+    if(idx<0) return;
+    const p = STORE.products[idx], status = el.dataset.status;
+    if(!['ativo','pausado'].includes(status) || p.sellerId!==STORE.currentUserId) return;
+    if(isRealUser(p.sellerId)){
+      el.disabled = true;
+      const {error} = await sb.from('products').update({status, data:{...p, status}}).eq('id', p.id).eq('seller_id', p.sellerId);
+      el.disabled = false;
+      if(error){ console.warn('Supabase status:', error); toast('Não conseguimos mudar o anúncio agora. Tente de novo.'); return; }
     }
+    p.status = status; saveState(); toast(status==='ativo'?'Anúncio reativado.':'Anúncio pausado.'); render();
+  },
+  async 'delete-listing'(el){
+    const p = productById(el.dataset.id);
+    if(!p || p.sellerId!==STORE.currentUserId || p.status==='vendido') return;
+    const draft = p.status==='rascunho';
+    if(!confirm(draft ? 'Excluir este rascunho? Essa ação não pode ser desfeita.' : 'Excluir este anúncio? Ele sai do site para todos e essa ação não pode ser desfeita.')) return;
+    if(isRealUser(p.sellerId)){
+      const {error} = await sb.from('products').delete().eq('id', p.id).eq('seller_id', p.sellerId);
+      if(error){ console.warn('Supabase delete:', error); toast('Não conseguimos excluir agora. Tente de novo.'); return; }
+    }
+    STORE.products = STORE.products.filter(x=>x.id!==p.id);
+    saveState(); toast(draft ? 'Rascunho excluído.' : 'Anúncio excluído.'); render();
   },
   'choose-correios-delivery'(el){
     const o = STORE.orders.find(x=>x.id===el.dataset.id);

@@ -5,3 +5,5 @@ declare const SELLERS: any[];
 declare const ALL_PRODUCTS: any[];
 declare function render(): void;
 declare function productById(id: string): any;
+declare const __pidCounters: Record<string, number>;
+declare function newProductId(prefix: string, sellerId: string): string;
