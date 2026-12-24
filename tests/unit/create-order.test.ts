@@ -128,6 +128,10 @@ describe('create-order', () => {
     assert.equal(intent.payout_cents, 185000 + 3200 - 18500);
     assert.equal(intent.provider, 'fake');
     assert.equal(intent.status, 'pending');
+    // Endereço validado fica no intent; o pedido só nasce depois do pagamento.
+    assert.deepEqual(intent.shipping.address, { ...ENDERECO, zip: '90000000' });
+    assert.equal(intent.shipping.code, 'expresso');
+    assert.equal(sb.log.filter((o: any) => o.table === 'orders').length, 0, 'create-order não cria pedido');
 
     // A reserva é condicional (só se ainda ativo e sem reserva válida).
     const reserva = sb.log.find((o: any) => o.table === 'products' && o.action === 'update');

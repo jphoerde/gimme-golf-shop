@@ -124,20 +124,32 @@ test.describe('gravações de usuário real vão com o dono certo', () => {
     expect(row.data.photos[0]).toContain(`/storage/v1/object/public/product-photos/${USUARIO_REAL.id}/`);
   });
 
-  test('compra de usuário real grava o pedido com buyer_id do usuário', async ({ app, page, sb }) => {
+  // Falha ALTA da revisão de segurança (24/12/2026): o navegador criava pedido
+  // direto em orders, com o Pix simulado. Agora pedido só nasce no servidor,
+  // depois do pagamento confirmado; sem gateway, conta real não conclui compra.
+  test('compra de usuário real não cria pedido sem pagamento', async ({ app, page, sb }) => {
     simularUsuarioReal(sb);
     await app.loginReal(USUARIO_REAL.email, USUARIO_REAL.senha, '/checkout/t002');
     await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/checkout/t002');
+    await expect(page.locator('[data-checkout-blocked]')).toContainText('Pagamento online em breve');
+    const pedidosAntes = await app.store<number>('STORE.orders.length');
+
     await page.locator('button[name="dir"][value="next"]').click();
     await page.locator('input[name="street"]').fill('Rua Teste, 1');
     await page.locator('input[name="zip"]').fill('90000-000');
     await page.locator('button[name="dir"][value="next"]').click();
     await page.locator('button[name="dir"][value="next"]').click();
-    await page.locator('button[name="dir"][value="next"]').click();
-    await expect.poll(() => sb.calls.filter((c) => c.path === '/rest/v1/orders' && c.method === 'POST').length).toBe(1);
-    const row = JSON.parse(sb.calls.find((c) => c.path === '/rest/v1/orders' && c.method === 'POST')!.body!);
-    expect(row).toMatchObject({ buyer_id: USUARIO_REAL.id, seller_id: 'carla', product_id: 't002' });
-    expect(JSON.stringify(row)).not.toMatch(/cvv|cardNumber/i);
+    const confirmar = page.locator('button[name="dir"][value="next"]');
+    await expect(confirmar).toContainText('Pagamento indisponível');
+    await confirmar.click();
+
+    await expect(page.locator('#toast-root')).toContainText(/pagamento online ainda não está disponível/i);
+    await expect.poll(() => page.evaluate(() => location.hash)).toMatch(/^#\/checkout\/t002/);
+    expect(await app.store<number>('STORE.orders.length')).toBe(pedidosAntes);
+    expect(await app.store<string>(`productById('t002').status`)).toBe('ativo');
+    // Nada foi enviado ao banco: nem pedido, nem produto marcado como vendido.
+    expect(sb.calls.filter((c) => c.path === '/rest/v1/orders' && c.method !== 'GET')).toHaveLength(0);
+    expect(sb.calls.filter((c) => c.path === '/rest/v1/products' && c.method !== 'GET')).toHaveLength(0);
   });
 
   test('sair encerra a sessão no Supabase', async ({ app, page, sb }) => {

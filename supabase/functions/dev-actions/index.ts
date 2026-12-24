@@ -5,6 +5,7 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsHeaders, handleOptions } from '../_shared/cors.ts';
+import { createOrderFromPaidIntent } from '../_shared/orders.ts';
 
 Deno.serve(async (req) => {
   const preflight = handleOptions(req);
@@ -40,43 +41,22 @@ Deno.serve(async (req) => {
       const { intentId } = body.payload as { intentId: string };
       const now = new Date().toISOString();
 
-      // Atualiza o payment_intent
-      const { data: intent } = await sbAdmin
-        .from('payment_intents').update({ status: 'paid', paid_at: now }).eq('id', intentId)
-        .select().single();
+      // Simula a confirmação do gateway: só um intent pendente vira pago.
+      const { data: paid } = await sbAdmin
+        .from('payment_intents').update({ status: 'paid', paid_at: now })
+        .eq('id', intentId).eq('status', 'pending')
+        .select('id');
+      if (!paid || paid.length === 0) {
+        const { data: existing } = await sbAdmin.from('payment_intents').select('status').eq('id', intentId).single();
+        if (!existing) return Response.json({ error: 'Intent não encontrado' }, { status: 404, headers });
+        if (existing.status !== 'paid') return Response.json({ error: `Intent está ${existing.status}` }, { status: 409, headers });
+      }
 
-      if (!intent) return Response.json({ error: 'Intent não encontrado' }, { status: 404 });
-
-      // Cria o pedido na tabela orders
-      const orderId = `PED-${Math.floor(10000 + Math.random() * 89999)}`;
-      await sbAdmin.from('orders').upsert({
-        id: orderId,
-        product_id: intent.product_id,
-        buyer_id: intent.buyer_id,
-        seller_id: intent.seller_id,
-        data: {
-          id: orderId,
-          productId: intent.product_id,
-          buyerId: intent.buyer_id,
-          sellerId: intent.seller_id,
-          price: intent.amount_cents / 100,
-          freight: intent.freight_cents / 100,
-          feeRate: intent.fee_rate,
-          payment: 'PIX',
-          orderStatus: 'aguardando_envio',
-          date: now.slice(0, 10),
-          intentId,
-        },
-      });
-
-      // Marca produto como vendido
-      await sbAdmin.from('products').update({ status: 'vendido', sold_at: now, stock_reserved: false }).eq('id', intent.product_id);
-
-      // Registra evento
-      await sbAdmin.from('order_events').insert({
-        order_id: orderId, type: 'payment.confirmed', actor_type: 'system',
-        payload: { intent_id: intentId, amount_cents: intent.amount_cents },
-      });
+      // Mesmo caminho que o webhook do gateway real vai usar.
+      const result = await createOrderFromPaidIntent(sbAdmin, intentId);
+      if (!result.ok) return Response.json({ error: result.error }, { status: result.status, headers });
+      const { orderId } = result;
+      if (!result.created) return Response.json({ ok: true, orderId }, { headers });
 
       // Enfileira e-mail de pagamento confirmado
       await sbAdmin.from('email_jobs').insert([
