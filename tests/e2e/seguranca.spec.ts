@@ -82,16 +82,31 @@ test.describe('login e cadastro (Supabase simulado)', () => {
   });
 });
 
-// BUG CONHECIDO (encontrado por esta bateria, 24/12/2026): se a conta existe no
-// Auth mas o perfil não existe em profiles, o login quebra com TypeError em
-// FORM_HANDLERS.login (currentUser() é null). Quando for corrigido, troque
-// test.fixme por test para o teste passar a valer.
-test.fixme('login de conta sem perfil mostra mensagem em vez de quebrar', async ({ app, sb }) => {
+// Bug encontrado por esta bateria (24/12/2026) e corrigido: se a conta existe no
+// Auth mas o perfil não existe em profiles, o login quebrava com TypeError.
+// Agora o login tenta criar o perfil; se nem isso der, avisa e encerra a sessão.
+test('login de conta sem perfil mostra mensagem em vez de quebrar', async ({ app, sb }) => {
   simularUsuarioReal(sb);
   sb.on((c) => (c.path === '/rest/v1/profiles' && c.method === 'GET' ? { status: 406, json: { code: 'PGRST116' } } : undefined));
   sb.on((c) => (c.path === '/rest/v1/profiles' && c.method === 'POST' ? { status: 403, json: { message: 'negado' } } : undefined));
   await app.loginReal(USUARIO_REAL.email, USUARIO_REAL.senha);
-  expect(await app.toastText()).not.toBe('');
+  expect(await app.toastText()).toContain('perfil');
+  await expect.poll(() => app.store('STORE.currentUserId')).toBeNull();
+});
+
+test('login de conta sem perfil cria o perfil e entra', async ({ app, sb }) => {
+  simularUsuarioReal(sb);
+  let criado = false;
+  sb.on((c) => {
+    if (c.path === '/rest/v1/profiles' && c.method === 'POST') { criado = true; return { status: 201, json: [] }; }
+    if (c.path === '/rest/v1/profiles' && c.method === 'GET' && !criado) return { status: 406, json: { code: 'PGRST116' } };
+    return undefined;
+  });
+  await app.loginReal(USUARIO_REAL.email, USUARIO_REAL.senha);
+  await expect.poll(() => app.store<string>('STORE.currentUserId')).toBe(USUARIO_REAL.id);
+  const perfil = JSON.parse(sb.calls.find((c) => c.path === '/rest/v1/profiles' && c.method === 'POST')!.body!);
+  expect(perfil.id).toBe(USUARIO_REAL.id);
+  expect(perfil).not.toHaveProperty('role');
 });
 
 test.describe('gravações de usuário real vão com o dono certo', () => {
