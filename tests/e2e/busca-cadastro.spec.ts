@@ -54,3 +54,13 @@ test('checkout não aceita CEP incompleto', async ({ app, page }) => {
   await expect(page.locator('#toast-root')).toContainText('Confira o CEP');
   expect(await page.evaluate(() => location.hash)).toBe('#/checkout/t002?step=2');
 });
+
+test('"Entrar com outra conta" sai e volta ao login sem apagar os dados', async ({ app, page }) => {
+  await app.loginDemo('joao');
+  const produtos = await app.store<number>('STORE.products.length');
+  await app.go('#/login');
+  await page.locator('[data-action="switch-account"]').click();
+  await expect(page.locator('form[data-form="login"]')).toBeVisible();
+  expect(await app.store('STORE.currentUserId')).toBeNull();
+  expect(await app.store<number>('STORE.products.length')).toBe(produtos);
+});

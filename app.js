@@ -1611,6 +1611,7 @@ function viewAlreadyLoggedIn(next){
         <h1 style="font-size:22px;margin-bottom:6px">Você já está na sua conta</h1>
         <p style="font-size:13px;color:var(--color-ink-muted);margin-bottom:18px">Entrou como ${escapeHtml(user ? user.name : '')}.</p>
         <a href="#${escapeHtml(dest)}" class="btn btn-primary btn-block">Continuar</a>
+        <button class="btn btn-ghost btn-block" style="margin-top:8px" data-action="switch-account" data-next="${escapeHtml(dest)}">Entrar com outra conta</button>
         <p class="auth-switch"><a href="#/perfil">Ir para o meu perfil</a></p>
       </div>
     </div>
@@ -3769,6 +3770,13 @@ const ACTIONS = {
     STORE.currentUserId=null; STORE.orders=buildSeedOrders(); STORE.offers=OFFERS.map(o=>({...o}));
     STORE.products=ALL_PRODUCTS.map(p=>({...p,photos:[...p.photos]})); STORE.favorites=[];
     saveState(); closeModal(); go('#/'); toast('Você saiu da sua conta.');
+  },
+  async 'switch-account'(el){
+    const next = safeNextPath(el.dataset.next||'/');
+    if(isRealUser(STORE.currentUserId)) await sb.auth.signOut();
+    STORE.currentUserId = null; saveState();
+    const target = '#/login?next='+encodeURIComponent(next);
+    if(location.hash===target) render(); else go(target);
   },
   'quick-login'(el){ const id=el.dataset.id, next=el.dataset.next||'/'; doLogin(id, next); toast('Entrou como '+sellerById(id).name.split(' ')[0]+'.'); },
   async 'forgot-password'(el,e){
