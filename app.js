@@ -422,6 +422,8 @@ function sanitizeDbProduct(row){
   const p = {...clean, id: row.id, sellerId: SAFE_ID.test(String(row.seller_id||'')) || /^[0-9a-f-]{36}$/.test(row.seller_id||'') ? row.seller_id : null, status: row.status, price: Number(row.price)||0};
   p.photos = photos.length ? photos : photosForProduct(p);
   if(!Array.isArray(p.photoLabels)) p.photoLabels = [];
+  // Sem createdAt no JSON a ordenação da busca quebrava a tela inteira.
+  if(typeof p.createdAt!=='string' || !p.createdAt) p.createdAt = typeof row.created_at==='string' ? row.created_at : '';
   return p;
 }
 function sanitizeDbRecord(data){
@@ -1867,14 +1869,14 @@ function filterAndSort(params){
   list = list.slice();
   if(sort==='menor-preco') list.sort((a,b)=>a.price-b.price);
   else if(sort==='maior-preco') list.sort((a,b)=>b.price-a.price);
-  else if(sort==='recentes') list.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  else if(sort==='recentes') list.sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
   else if(sort==='melhor-estado') list.sort((a,b)=>conditionRank(a)-conditionRank(b));
   else if(sort==='fitting' && STORE.fittingProfile){
     const scores = {};
     scoreAllTacosForProfile(STORE.fittingProfile).forEach(r=>{ scores[r.product.id] = r.score; });
     list.sort((a,b)=> (scores[b.id]!==undefined?scores[b.id]:-1) - (scores[a.id]!==undefined?scores[a.id]:-1));
   }
-  else list.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+  else list.sort((a,b)=>String(b.createdAt||'').localeCompare(String(a.createdAt||'')));
 
   return list;
 }
@@ -1992,7 +1994,7 @@ function viewSearch(params){
             <h4>Vendedor</h4>
             <select class="select-native" style="width:100%" data-onchange="apply-seller">
               <option value="">Todos os vendedores</option>
-              ${[...new Set(catScoped.map(p=>p.sellerId).filter(Boolean))].map(id=>sellerOrPlaceholder(id)).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(s=>`<option value="${escapeHtml(s.id)}" ${params.get('seller')===s.id?'selected':''}>${escapeHtml(s.name)}</option>`).join('')}
+              ${[...new Set(catScoped.map(p=>p.sellerId).filter(Boolean))].map(id=>sellerOrPlaceholder(id)).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR')).map(s=>`<option value="${escapeHtml(s.id)}" ${params.get('seller')===s.id?'selected':''}>${escapeHtml(s.name)}</option>`).join('')}
             </select>
           </div>
         </aside>
