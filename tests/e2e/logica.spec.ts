@@ -287,13 +287,17 @@ test.describe('dados de demonstração', () => {
     expect(problemas).toEqual([]);
   });
 
-  test('marcas de taco incluem as marcas extras e as de bola/sapato não mudaram', async ({ page }) => {
+  test('marcas de taco incluem as marcas extras, sem FootJoy e Nike, e as de bola/sapato não mudaram', async ({ page }) => {
     // BRANDS/TACO_BRANDS são const de topo: não ficam em window, então lemos pelo nome.
     const viaNome = await page.evaluate('({ taco: TACO_BRANDS, base: BRANDS })') as { taco: string[]; base: string[] };
     for (const m of ['PXG', 'LAB Golf', 'Scotty Cameron', 'Cleveland', 'Wilson', 'Odyssey', 'Bettinardi']) {
       expect(viaNome.taco).toContain(m);
       expect(viaNome.base).not.toContain(m);
     }
-    for (const m of viaNome.base) expect(viaNome.taco).toContain(m);
+    // FootJoy e Nike ficam só para bolas/sapatos: não fazem tacos (teste de usabilidade 24/12).
+    for (const m of viaNome.base) {
+      if (m === 'FootJoy' || m === 'Nike') expect(viaNome.taco).not.toContain(m);
+      else expect(viaNome.taco).toContain(m);
+    }
   });
 });

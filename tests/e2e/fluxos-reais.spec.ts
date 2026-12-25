@@ -254,3 +254,16 @@ test('anúncio novo de demonstração não reaproveita código depois de recarre
   expect(resultado.repetido).toBe(false);
   expect(resultado.id).toMatch(/^t\d+$/);
 });
+
+test('anúncio real sem data no JSON não quebra a busca', async ({ app, page, sb }) => {
+  sb.on((c) => (c.path === '/rest/v1/products' && c.method === 'GET'
+    ? { status: 200, json: [{ ...anuncioReal('t-sem-data', OUTRO_VENDEDOR.id, { createdAt: undefined }), created_at: '2026-12-20T00:00:00Z' }] }
+    : undefined));
+  await app.open('#/');
+  await expect.poll(() => app.store<boolean>(`!!productById('t-sem-data')`)).toBe(true);
+  for (const rota of ['#/busca?cat=taco', '#/busca?cat=taco&sort=recentes']) {
+    await app.go(rota);
+    await expect(page.locator('#app')).not.toContainText('Algo deu errado');
+  }
+  expect(await app.store<string>(`productById('t-sem-data').createdAt`)).toBe('2026-12-20T00:00:00Z');
+});
