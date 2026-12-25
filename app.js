@@ -19,7 +19,9 @@ const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
    GIMME GOLF SHOP — data model
    ============================================================ */
 const BRANDS = ['TaylorMade','Callaway','Titleist','Ping','Cobra','Mizuno','Srixon','FootJoy','Nike'];
-const TACO_BRANDS = [...BRANDS,'PXG','LAB Golf','Scotty Cameron','Cleveland','Wilson','Odyssey','Bettinardi'];
+// FootJoy e Nike não fazem tacos hoje; "Outra" abre um campo para a marca.
+const TACO_BRANDS = [...BRANDS.filter(b=>b!=='FootJoy' && b!=='Nike'),'PXG','LAB Golf','Scotty Cameron','Cleveland','Wilson','Odyssey','Bettinardi'];
+const OTHER_BRAND = 'Outra';
 const CONDITION_LEVELS = ['Novo','Excelente','Muito bom','Bom','Usado','Muito usado'];
 const BALL_CONDITIONS = ['Novas','Pouco usadas','Usadas','Muito usadas'];
 const HANDS = ['Destro','Canhoto'];
@@ -1883,6 +1885,9 @@ function facetOptions(baseList, key, getter){
   return Object.keys(counts).sort().map(v=>({value:v,count:counts[v]}));
 }
 
+// Painel de filtros no celular: continua aberto quando a pessoa escolhe um
+// filtro (a tela re-renderiza a cada escolha).
+let FILTERS_OPEN = false;
 function filterGroup(title, options, params, key, labelFn){
   if(!options.length) return '';
   const selected = multiVals(params,key);
@@ -1960,7 +1965,7 @@ function viewSearch(params){
         </select>
       </div>
       <div class="search-layout">
-        <aside class="filters-panel" id="filters-panel">
+        <aside class="filters-panel ${FILTERS_OPEN?'open':''}" id="filters-panel">
           <div class="filter-group">
             <h4>Categoria</h4>
             <div class="chip-row">
@@ -1987,7 +1992,7 @@ function viewSearch(params){
             <h4>Vendedor</h4>
             <select class="select-native" style="width:100%" data-onchange="apply-seller">
               <option value="">Todos os vendedores</option>
-              ${SELLERS.map(s=>`<option value="${s.id}" ${params.get('seller')===s.id?'selected':''}>${s.name}</option>`).join('')}
+              ${[...new Set(catScoped.map(p=>p.sellerId).filter(Boolean))].map(id=>sellerOrPlaceholder(id)).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(s=>`<option value="${escapeHtml(s.id)}" ${params.get('seller')===s.id?'selected':''}>${escapeHtml(s.name)}</option>`).join('')}
             </select>
           </div>
         </aside>
@@ -2079,6 +2084,12 @@ async function finalizeWizardProduct(kind, editId, status){
     return null;
   }
   const base = { ...draft, id: editId || newProductId(kind==='taco'?'t':kind==='bola'?'b':'s', STORE.currentUserId), category:kind, status, sellerId: STORE.currentUserId, price: Number(draft.price)||0 };
+  if(base.brand===OTHER_BRAND){
+    const other = String(draft.brandOther||'').trim().slice(0,40);
+    if(!other){ toast('Escreva qual é a marca do taco.'); return null; }
+    base.brand = other;
+  }
+  delete base.brandOther;
   base._brandColor = BRAND_COLOR[base.brand]||'#1B3B2C';
   if(kind==='taco'){ base.condition = base.headCondition; base.offersAccepted = draft.offersAccepted!==false; base.headcover = !!draft.headcover; base.year = draft.year? Number(draft.year): null; }
   if(kind==='bola'){ base.condition = base.ballCondition; base.quantity = Number(draft.quantity)||1; base.offersAccepted=false; }
@@ -2134,16 +2145,25 @@ const TACO_STEP_LABELS = ['Fotos','Identificação','Especificações','Estado',
 function stepPhotos(draft){
   return `<h3 style="font-size:16px;margin-bottom:6px">Fotos do taco</h3><p class="hint" style="margin-bottom:16px">Fotos de vários ângulos ajudam o comprador a confiar no anúncio.</p>${photoSlotGrid(draft, photoLabelsFor({category:'taco'}))}`;
 }
+function tacoBrandOptions(current){
+  const list = [...TACO_BRANDS];
+  // Anúncio antigo com marca fora da lista continua editável.
+  if(current && !list.includes(current) && current!==OTHER_BRAND) list.push(current);
+  list.push(OTHER_BRAND);
+  return list.map(b=>`<option value="${escapeHtml(b)}" ${current===b?'selected':''}>${b===OTHER_BRAND?'Outra marca':escapeHtml(b)}</option>`).join('');
+}
 function stepIdentificacao(draft){
   return `<h3 style="font-size:16px;margin-bottom:16px">Identificação</h3>
     <div class="field-row">
-      <div class="field"><label>Marca</label><select class="input" name="brand" required><option value="">Selecione</option>${TACO_BRANDS.map(b=>`<option value="${b}" ${draft.brand===b?'selected':''}>${b}</option>`).join('')}</select></div>
+      <div class="field"><label>Marca</label><select class="input" name="brand" required><option value="">Selecione</option>${tacoBrandOptions(draft.brand)}</select></div>
       <div class="field"><label>Modelo</label><input class="input" type="text" name="model" value="${escapeHtml(draft.model||'')}" placeholder="Ex: Stealth 2" required></div>
     </div>
+    <div class="field"><label>Se escolheu “Outra”, qual é a marca?</label><input class="input" type="text" name="brandOther" maxlength="40" value="${escapeHtml(draft.brandOther||'')}" placeholder="Ex: Honma"></div>
     <div class="field"><label>Tipo de taco</label>${radioCards('type', CLUB_TYPES, draft.type)}</div>
     <div class="field" style="max-width:220px"><label>Ano (se conhecido)</label><input class="input" type="number" name="year" value="${draft.year||''}" placeholder="Ex: 2023"></div>`;
 }
 function stepEspecificacoes(draft){
+  const isPutter = draft.type==='Putter', isKit = draft.type==='Conjunto/Kit';
   return `<h3 style="font-size:16px;margin-bottom:16px">Especificações</h3>
     <div class="field-row">
       <div class="field"><label>Loft</label><input class="input" type="text" name="loft" value="${escapeHtml(draft.loft||'')}" placeholder="Ex: 10.5°"></div>
@@ -2151,11 +2171,11 @@ function stepEspecificacoes(draft){
     </div>
     <div class="field"><label>Mão</label>${radioCards('hand', HANDS, draft.hand||'Destro')}</div>
     <div class="field-row">
-      <div class="field"><label>Flex / dureza da vara</label><select class="input" name="flex"><option value="">—</option>${FLEXES.map(f=>`<option value="${f}" ${draft.flex===f?'selected':''}>${f}</option>`).join('')}</select></div>
+      ${isPutter ? '' : `<div class="field"><label>Flex / dureza da vara</label><select class="input" name="flex"><option value="">—</option>${FLEXES.map(f=>`<option value="${f}" ${draft.flex===f?'selected':''}>${f}</option>`).join('')}</select></div>`}
       <div class="field"><label>Material da vara</label><select class="input" name="shaftMaterial"><option value="">Selecione</option>${SHAFT_MATERIALS.map(f=>`<option value="${f}" ${draft.shaftMaterial===f?'selected':''}>${f}</option>`).join('')}</select></div>
     </div>
-    <div class="field"><label>Composição do jogo (se for um conjunto/kit)</label><input class="input" type="text" name="setInfo" value="${escapeHtml(draft.setInfo||'')}" placeholder="Ex: Jogo 5-PW (6 tacos)"></div>
-    <div class="field"><label>Categoria da cabeça</label><select class="input" name="headCategory"><option value="">—</option>${HEAD_CATEGORY.map(h=>`<option value="${h}" ${draft.headCategory===h?'selected':''}>${h}</option>`).join('')}</select><span class="hint">Usado para calcular a compatibilidade no fitting online. Se não souber, deixe em branco.</span></div>`;
+    ${!isKit ? '' : `<div class="field"><label>Composição do jogo</label><input class="input" type="text" name="setInfo" value="${escapeHtml(draft.setInfo||'')}" placeholder="Ex: Jogo 5-PW (6 tacos)"></div>`}
+    ${isPutter ? '' : `<div class="field"><label>Categoria da cabeça</label><select class="input" name="headCategory"><option value="">—</option>${HEAD_CATEGORY.map(h=>`<option value="${h}" ${draft.headCategory===h?'selected':''}>${h}</option>`).join('')}</select><span class="hint">Usado para calcular a compatibilidade no fitting online. Se não souber, deixe em branco.</span></div>`}`;
 }
 function stepEstado(draft){
   return `<h3 style="font-size:16px;margin-bottom:6px">Estado de conservação</h3><p class="hint" style="margin-bottom:16px">Avalie cada parte do taco separadamente. Isso é o que diferencia um anúncio confiável.</p>
@@ -2169,9 +2189,18 @@ function stepComplementos(draft){
     <div class="field"><label>Acessórios / customizações</label><textarea class="input" name="customizations" placeholder="Ex: grip trocado recentemente, peso ajustável...">${escapeHtml(draft.customizations||'')}</textarea></div>
     <div class="field"><label>Observações</label><textarea class="input" name="description" placeholder="Conte a história do taco, motivo da venda, cuidados que teve...">${escapeHtml(draft.description||'')}</textarea></div>`;
 }
+function feeNote(price){
+  const rate = (STORE.settings && STORE.settings.feeRate!=null) ? STORE.settings.feeRate : 0.10;
+  const pct = (rate*100).toLocaleString('pt-BR');
+  const v = Number(price)||0;
+  return v>0
+    ? `Quando a venda for concluída, o Gimme Golf fica com ${pct}% do valor do produto: você recebe ${money(Math.round(v*(1-rate)*100)/100)} de ${money(v)}.`
+    : `Quando a venda for concluída, o Gimme Golf fica com ${pct}% do valor do produto.`;
+}
 function stepPreco(draft){
   return `<h3 style="font-size:16px;margin-bottom:16px">Preço</h3>
     <div class="field" style="max-width:240px"><label>Por quanto você quer vender?</label><input class="input" type="number" min="0" step="0.01" name="price" value="${draft.price||''}" placeholder="R$" inputmode="decimal" required></div>
+    <p class="hint" data-fee-note style="margin:-4px 0 14px">${feeNote(draft.price)}</p>
     ${switchField('offersAccepted', draft.offersAccepted!==false, 'Aceitar ofertas', 'Compradores poderão propor um valor diferente do anunciado')}`;
 }
 function previewCardStatic(p){
@@ -3758,7 +3787,7 @@ const FORM_HANDLERS = {
    ============================================================ */
 const ACTIONS = {
   'toggle-fav'(el){ toggleFavorite(el.dataset.id); render(); },
-  'toggle-filters'(){ const panel=document.getElementById('filters-panel'); if(panel) panel.classList.toggle('open'); },
+  'toggle-filters'(){ FILTERS_OPEN = !FILTERS_OPEN; const panel=document.getElementById('filters-panel'); if(panel) panel.classList.toggle('open', FILTERS_OPEN); if(!FILTERS_OPEN){ const r=document.querySelector('.search-results, .grid-products'); if(r) r.scrollIntoView({block:'start'}); } },
   'reset-demo'(){ if(confirm('Reiniciar todos os dados de demonstração? Isso apaga anúncios, favoritos e a conta criados neste protótipo.')) resetDemoData(); },
   'close-modal'(){ closeModal(); },
   async 'login-google'(el){
