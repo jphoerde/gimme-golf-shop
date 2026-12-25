@@ -7,3 +7,4 @@ declare function render(): void;
 declare function productById(id: string): any;
 declare const __pidCounters: Record<string, number>;
 declare function newProductId(prefix: string, sellerId: string): string;
+declare function productName(p: any): string;
