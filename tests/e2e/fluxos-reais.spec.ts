@@ -2,7 +2,17 @@
 // Cobrem as travas do teste de usabilidade de 24/12/2026: anúncio de outro
 // vendedor quebrava a tela, anúncio novo reaproveitava o código t018, perguntas
 // e pausas ficavam só no navegador de quem fez.
-import { test, expect, simularUsuarioReal, USUARIO_REAL, type SupabaseMock } from '../support/fixtures';
+import { test, expect, simularUsuarioReal, USUARIO_REAL, type SupabaseMock, type Page } from '../support/fixtures';
+
+async function enviarFoto(page: Page) {
+  const b64 = await page.evaluate(() => {
+    const c = document.createElement('canvas'); c.width = 200; c.height = 150;
+    const g = c.getContext('2d')!; g.fillStyle = '#2F6B4F'; g.fillRect(0, 0, 200, 150);
+    return c.toDataURL('image/jpeg', 0.8).split(',')[1];
+  });
+  await page.locator('input[data-action="photo-input"][data-label="Vista geral"]').setInputFiles({ name: 'taco.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(b64, 'base64') });
+  await expect(page.locator('.photo-slot.filled')).toHaveCount(1);
+}
 
 const OUTRO_VENDEDOR = {
   id: '9b2d4c1e-7a6f-4e3d-8c2b-1a0f9e8d7c6b', name: 'Matheus Vendedor', city: '', state: '',
@@ -149,6 +159,7 @@ test.describe('anúncios do próprio usuário real', () => {
     await app.loginReal(USUARIO_REAL.email, USUARIO_REAL.senha, '/vendedor/cadastrar/taco');
     await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/vendedor/cadastrar/taco');
     const avancar = () => page.locator('button[name="dir"][value="next"]').click();
+    await enviarFoto(page);
     await avancar();
     await page.locator('select[name="brand"]').selectOption('Ping');
     await page.locator('input[name="model"]').fill('Anser Novo');
@@ -176,6 +187,7 @@ test.describe('anúncios do próprio usuário real', () => {
     await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/vendedor/cadastrar/taco');
     const antes = await app.store<number>('STORE.products.length');
     const avancar = () => page.locator('button[name="dir"][value="next"]').click();
+    await enviarFoto(page);
     await avancar();
     await page.locator('select[name="brand"]').selectOption('Ping');
     await page.locator('input[name="model"]').fill('Anser Recusado');
@@ -188,6 +200,39 @@ test.describe('anúncios do próprio usuário real', () => {
     expect(await app.store<number>('STORE.products.length')).toBe(antes);
     expect(await page.evaluate(() => location.hash)).toBe('#/vendedor/cadastrar/taco?step=7');
   });
+});
+
+test('anúncio real sem foto real não é publicado', async ({ app, page, sb }) => {
+  simularUsuarioReal(sb);
+  await app.loginReal(USUARIO_REAL.email, USUARIO_REAL.senha, '/vendedor/cadastrar/taco');
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/vendedor/cadastrar/taco');
+  await expect(page.locator('#app')).not.toContainText('simular o envio');
+  const avancar = () => page.locator('button[name="dir"][value="next"]').click();
+  await avancar();
+  await page.locator('select[name="brand"]').selectOption('Ping');
+  await page.locator('input[name="model"]').fill('Anser Sem Foto');
+  await page.locator('label.radio-card', { hasText: 'Putter' }).click();
+  for (let i = 0; i < 4; i++) await avancar();
+  await page.locator('input[name="price"]').fill('700');
+  await avancar();
+  await page.locator('button[name="dir"][value="publish"]').click();
+  await expect(page.locator('#toast-root')).toContainText('pelo menos uma foto real');
+  expect(sb.calls.filter((c) => c.path === '/rest/v1/products' && c.method === 'POST')).toHaveLength(0);
+});
+
+test('editar anúncio real sem foto nova mantém as fotos que ele já tinha', async ({ app, page, sb }) => {
+  simularUsuarioReal(sb);
+  const foto = `https://twgwikobhfzgiavxqxnh.supabase.co/storage/v1/object/public/product-photos/${USUARIO_REAL.id}/1-vista-geral.jpg`;
+  sb.on((c) => (c.path === '/rest/v1/products' && c.method === 'GET'
+    ? { status: 200, json: [anuncioReal('t-meu-foto', USUARIO_REAL.id, { photos: [`<span class="plate"><img src="${foto}" alt="Vista geral"></span>`], photoLabels: ['Vista geral'], price: 850 })] }
+    : undefined));
+  await app.loginReal(USUARIO_REAL.email, USUARIO_REAL.senha, '/vendedor/cadastrar/taco/t-meu-foto');
+  await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/vendedor/cadastrar/taco/t-meu-foto');
+  for (let i = 0; i < 6; i++) await page.locator('button[name="dir"][value="next"]').click();
+  await page.locator('button[name="dir"][value="publish"]').click();
+  await expect.poll(() => sb.calls.filter((c) => c.path === '/rest/v1/products' && c.method === 'PATCH').length).toBe(1);
+  const edicao = JSON.parse(sb.calls.find((c) => c.path === '/rest/v1/products' && c.method === 'PATCH')!.body!);
+  expect(edicao.data.photos[0]).toContain(foto);
 });
 
 test('cadastro lista os 27 estados', async ({ app, page }) => {

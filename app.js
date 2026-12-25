@@ -977,8 +977,8 @@ function dispatch(seg, params){
     case 'busca': return viewSearch(params);
     case 'produto': return seg[1] ? viewProduct(seg[1]) : viewNotFound();
     case 'loja': return seg[1] ? viewSellerPublic(seg[1]) : viewNotFound();
-    case 'login': return viewLogin(params);
-    case 'cadastro': return viewSignup();
+    case 'login': return isLoggedIn() ? viewAlreadyLoggedIn(params.get('next')) : viewLogin(params);
+    case 'cadastro': return isLoggedIn() ? viewAlreadyLoggedIn() : viewSignup();
     case 'perfil': return viewMyProfile();
     case 'favoritos': return viewFavorites();
     case 'como-funciona': return viewHowItWorks();
@@ -1242,7 +1242,7 @@ function productCard(p){
       <span class="pcard-cta">Ver detalhes<i>${icon('arrowRight')}</i></span>
     </div>
     <div class="pcard-body">
-      <div class="pcard-brand">${p.brand}</div>
+      <div class="pcard-brand">${p.brand}${isRealUser(p.sellerId)?'':' <span class="demo-tag" title="Anúncio fictício de demonstração">Exemplo</span>'}</div>
       <div class="pcard-model">${name}</div>
       <div class="pcard-meta">${metaLine(p)}</div>
       <div class="pcard-condition">${conditionLine(p)}</div>
@@ -1261,6 +1261,19 @@ function productGrid(list){
   return `<div class="grid-products">${list.map(productCard).join('')}</div>`;
 }
 
+// Busca ou filtro sem resultado: oferece limpar e ver a categoria inteira.
+function noResultsState(){
+  const {params} = parseHash();
+  const cat = params.get('cat');
+  const catHref = cat ? '#/busca?cat='+encodeURIComponent(cat) : '#/busca';
+  const hasNarrowing = [...params.keys()].some(k=>k!=='cat');
+  const ctas = `<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:14px" data-no-results>
+    ${hasNarrowing?`<a href="${catHref}" class="btn btn-primary btn-sm">Limpar busca e filtros</a>`:''}
+    <a href="#/busca" class="btn btn-outline btn-sm">Ver todos os produtos</a>
+    <a href="#/fitting" class="btn btn-ghost btn-sm">Descobrir o taco ideal</a>
+  </div>`;
+  return emptyState('inbox','Nenhum produto encontrado', params.get('q') ? 'Nada com “'+escapeHtml(neutralizeText(params.get('q')))+'” por enquanto. Tente outro termo ou tire algum filtro.' : 'Tente tirar algum filtro ou buscar por outro termo.', ctas);
+}
 function emptyState(iconName, title, desc, ctaHtml){
   return `<div class="empty-state">${icon(iconName)}<h3>${title}</h3><p>${desc}</p>${ctaHtml||''}</div>`;
 }
@@ -1516,6 +1529,7 @@ function viewProduct(id){
           </div>
           <div class="pdp-price mono">${money(p.price)}</div>
           ${p.offersAccepted && !sold ? `<div class="pdp-offer-note">Vendedor aceita ofertas</div>`:''}
+          ${isRealUser(p.sellerId)?'':`<p class="demo-note" data-demo-note>Anúncio de exemplo, com vendedor fictício. Serve para mostrar como o site funciona.</p>`}
           <div class="pdp-quicktags">
             ${pill(p.status)}
             ${p.location?`<span class="pill pill-neutral">${icon('mapPin')}${p.location}</span>`:''}
@@ -1588,6 +1602,21 @@ function qaItem(q,p,isOwner){
    ============================================================ */
 const BR_STATES = ['AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA','PB','PR','PE','PI','RJ','RN','RS','RO','RR','SC','SP','SE','TO'];
 
+function viewAlreadyLoggedIn(next){
+  const user = currentUser();
+  const dest = (typeof next==='string' && next.startsWith('/') && !next.startsWith('//')) ? next : '/';
+  return section(`
+    <div class="auth-shell">
+      <div class="card" data-already-logged>
+        <h1 style="font-size:22px;margin-bottom:6px">Você já está na sua conta</h1>
+        <p style="font-size:13px;color:var(--color-ink-muted);margin-bottom:18px">Entrou como ${escapeHtml(user ? user.name : '')}.</p>
+        <a href="#${escapeHtml(dest)}" class="btn btn-primary btn-block">Continuar</a>
+        <button class="btn btn-ghost btn-block" style="margin-top:8px" data-action="switch-account" data-next="${escapeHtml(dest)}">Entrar com outra conta</button>
+        <p class="auth-switch"><a href="#/perfil">Ir para o meu perfil</a></p>
+      </div>
+    </div>
+  `);
+}
 function viewLogin(params){
   const next = params.get('next')||'/';
   return section(`
@@ -1633,6 +1662,7 @@ function viewSignup(){
             <div class="field"><label>Estado</label><select class="input" name="state" required><option value="">UF</option>${BR_STATES.map(s=>`<option value="${s}">${s}</option>`).join('')}</select></div>
           </div>
           <button class="btn btn-primary btn-block" type="submit" style="margin-top:6px">Criar conta</button>
+          <p class="hint" style="margin-top:10px;text-align:center" data-terms-note>Ao criar a conta, você concorda com os <a href="termos.html" target="_blank" rel="noopener">Termos de uso</a> e a <a href="privacidade.html" target="_blank" rel="noopener">Política de privacidade</a>.</p>
         </form>
         <p class="auth-switch">Já tem conta? <a href="#/login">Entrar</a></p>
       </div>
@@ -1999,8 +2029,13 @@ function finalizePhotoSet(draft){
   const uploads = draft.photoUploads || {};
   const up = photoLabelsFor(draft).filter(l=>uploads[l]);
   if(up.length) return {labels: up, photos: up.map(l=>`<span class="plate"><img src="${uploads[l]}" alt="${escapeHtml(l)}"></span>`)};
+  // Edição sem foto nova: mantém as fotos reais que o anúncio já tinha (antes
+  // elas eram trocadas pelas ilustrações).
+  const kept = (draft.photos||[]).filter(hasRealPhoto);
+  if(kept.length) return {labels: (draft.photoLabels||[]).slice(0, kept.length), photos: kept};
   return {labels: generatedLabelsFor(draft), photos: photosForProduct(draft)};
 }
+function hasRealPhoto(html){ return /src="(?:data:image\/|https:\/\/twgwikobhfzgiavxqxnh\.supabase\.co\/storage\/)/.test(String(html||'')); }
 function finalizePhotos(draft){ return finalizePhotoSet(draft).photos; }
 function dataUrlToBlob(dataUrl){
   const comma = dataUrl.indexOf(',');
@@ -2038,6 +2073,11 @@ function collectFormIntoDraft(form, draft){
 }
 async function finalizeWizardProduct(kind, editId, status){
   const draft = WIZARD_DATA;
+  // Anúncio real precisa de foto real: a ilustração 3D enganaria o comprador.
+  if(status==='ativo' && isRealUser(STORE.currentUserId) && !Object.values(draft.photoUploads||{}).some(Boolean) && !(draft.photos||[]).some(hasRealPhoto)){
+    toast('Envie pelo menos uma foto real do produto para publicar. O anúncio pode ficar salvo como rascunho.');
+    return null;
+  }
   const base = { ...draft, id: editId || newProductId(kind==='taco'?'t':kind==='bola'?'b':'s', STORE.currentUserId), category:kind, status, sellerId: STORE.currentUserId, price: Number(draft.price)||0 };
   base._brandColor = BRAND_COLOR[base.brand]||'#1B3B2C';
   if(kind==='taco'){ base.condition = base.headCondition; base.offersAccepted = draft.offersAccepted!==false; base.headcover = !!draft.headcover; base.year = draft.year? Number(draft.year): null; }
@@ -2076,7 +2116,7 @@ function photoSlotGrid(draft, labels){
       ${filled? `<img src="${filled}" style="width:100%;height:100%;object-fit:cover">${icon('check','check')}` : `${icon('camera')}<span>${escapeHtml(l)}</span>`}
     </label>`;
   }).join('')}</div>
-  <p class="hint" style="margin-top:10px">Toque em um quadro para simular o envio de uma foto pela câmera do celular. Quadros sem foto usam uma ilustração gerada automaticamente para este protótipo.</p>`;
+  <p class="hint" style="margin-top:10px">${isRealUser(STORE.currentUserId) ? 'Toque em um quadro para tirar ou escolher uma foto. Para publicar, envie pelo menos uma foto real do produto.' : 'Toque em um quadro para simular o envio de uma foto pela câmera do celular. Quadros sem foto usam uma ilustração gerada automaticamente para este protótipo.'}</p>`;
 }
 function radioCards(name, options, current){
   return `<div class="radio-cards">${options.map(o=>`<label class="radio-card ${current===o?'active':''}"><input type="radio" name="${name}" value="${escapeHtml(o)}" ${current===o?'checked':''}><span>${escapeHtml(o)}</span></label>`).join('')}</div>`;
@@ -2614,8 +2654,8 @@ function searchResultsGrid(list, opts){
     if(sc==null) return productCard(p);
     return `<div class="fit-pcard-wrap"><span class="fit-score-badge ${sc>=85?'ideal':sc>=60?'proximo':''}">${sc}% compatível</span>${productCard(p)}</div>`;
   });
+  if(!cards.length) return noResultsState();
   if(opts.showPromo) cards.splice(Math.min(2,cards.length), 0, fittingPromoCardHtml());
-  if(!cards.length) return emptyState('inbox','Nenhum produto encontrado','Tente ajustar os filtros ou buscar por outro termo.');
   return `<div class="grid-products">${cards.join('')}</div>`;
 }
 function fitProductGrid(results, tier){
@@ -3152,7 +3192,7 @@ function viewCheckout(productId, params){
         <div class="field"><label>Cidade</label><input class="input" name="city" value="${escapeHtml(a.city)}" autocomplete="address-level2" required></div>
         <div class="field"><label>Estado</label><select class="input" name="state" autocomplete="address-level1">${BR_STATES.map(s=>`<option value="${s}" ${s===a.state?'selected':''}>${s}</option>`).join('')}</select></div>
       </div>
-      <div class="field" style="max-width:180px"><label>CEP</label><input class="input" name="zip" value="${escapeHtml(a.zip)}" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code" required></div>`;
+      <div class="field" style="max-width:180px"><label>CEP</label><input class="input" name="zip" value="${escapeHtml(a.zip)}" placeholder="00000-000" inputmode="numeric" autocomplete="postal-code" pattern="\\d{5}-?\\d{3}" maxlength="9" title="CEP com 8 números, ex.: 90000-000" required></div>`;
   } else if(step===3){
     stepHtml = `<h3 style="font-size:16px;margin-bottom:16px">Frete</h3>
       ${Object.entries(FREIGHT_OPTIONS).map(([k,f])=>`<label class="pay-option ${CHECKOUT_DATA.freight===k?'active':''}">
@@ -3646,7 +3686,11 @@ const FORM_HANDLERS = {
   'checkout-step'(form, e){
     const dir = e.submitter ? e.submitter.value : 'next';
     const step = Number(form.dataset.step), pid = form.dataset.productId, p = productById(pid);
-    if(step===2) CHECKOUT_DATA.address = {name:fv(form,'fullName'), street:fv(form,'street'), city:fv(form,'city'), state:fv(form,'state'), zip:fv(form,'zip')};
+    if(step===2){
+      const zipDigits = fv(form,'zip').replace(/\D/g,'');
+      if(dir!=='back' && zipDigits.length!==8){ toast('Confira o CEP: ele tem 8 números, ex.: 90000-000.'); return; }
+      CHECKOUT_DATA.address = {name:fv(form,'fullName'), street:fv(form,'street'), city:fv(form,'city'), state:fv(form,'state'), zip:zipDigits.replace(/^(\d{5})(\d{3})$/,'$1-$2')};
+    }
     if(step===3) CHECKOUT_DATA.freight = fv(form,'freight') || CHECKOUT_DATA.freight;
     if(step===4){
       CHECKOUT_DATA.payment = fv(form,'payment') || CHECKOUT_DATA.payment;
@@ -3726,6 +3770,13 @@ const ACTIONS = {
     STORE.currentUserId=null; STORE.orders=buildSeedOrders(); STORE.offers=OFFERS.map(o=>({...o}));
     STORE.products=ALL_PRODUCTS.map(p=>({...p,photos:[...p.photos]})); STORE.favorites=[];
     saveState(); closeModal(); go('#/'); toast('Você saiu da sua conta.');
+  },
+  async 'switch-account'(el){
+    const next = safeNextPath(el.dataset.next||'/');
+    if(isRealUser(STORE.currentUserId)) await sb.auth.signOut();
+    STORE.currentUserId = null; saveState();
+    const target = '#/login?next='+encodeURIComponent(next);
+    if(location.hash===target) render(); else go(target);
   },
   'quick-login'(el){ const id=el.dataset.id, next=el.dataset.next||'/'; doLogin(id, next); toast('Entrou como '+sellerById(id).name.split(' ')[0]+'.'); },
   async 'forgot-password'(el,e){

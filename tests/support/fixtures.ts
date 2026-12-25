@@ -208,6 +208,13 @@ export class AppHelper {
   /** Entra como um usuário de demonstração (dados locais, sem Supabase). */
   async loginDemo(id: string, next = '/') {
     await this.open('#/login?next=' + encodeURIComponent(next));
+    // Já logado (troca de conta no meio do teste): a tela de login mostra
+    // "Você já está na sua conta"; usa "Entrar com outra conta".
+    const trocar = this.page.locator('[data-action="switch-account"]');
+    if (await trocar.count()) {
+      await trocar.click();
+      await this.page.waitForFunction(() => typeof STORE !== 'undefined' && !!STORE && !STORE.currentUserId);
+    }
     await this.page.locator(`[data-action="quick-login"][data-id="${id}"]`).click();
     await this.page.waitForFunction((uid) => typeof STORE !== 'undefined' && !!STORE && STORE.currentUserId === uid, id);
   }
